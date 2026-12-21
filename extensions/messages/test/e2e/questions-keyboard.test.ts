@@ -1,7 +1,5 @@
 // Answers a three-question card in a real browser with only the keyboard: letter keys choose, ↑/↓ move between
 // questions, Enter sends; the reply reaches @ultimate in the message's own numbering, with the note field's text after it.
-// The card opens with the picks chosen; Send turns into Undo over the undo window, holding Send for a second sends at
-// once, and leaving the page inside the undo window still sends the answer.
 import { join } from 'node:path'
 import { fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai/providers/faux'
 import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux'
@@ -129,30 +127,6 @@ it('answers a decisions card with letters, arrows and Enter', async () => {
   await page.keyboard.press('Enter')
   await page.keyboard.type('And soon.')
   await page.keyboard.press('ControlOrMeta+Enter')
-  // Send becomes Undo and fills over the undo window by itself, without a @starting-style transition; the picks stay.
-  const undo = card.getByRole('button', { name: 'Undo' })
-  const fill = undo.locator('[data-fill]')
-  await page.waitForTimeout(500)
-  const width = await fill.evaluate((node) => node.getBoundingClientRect().width)
-  const full = await undo.evaluate((node) => node.getBoundingClientRect().width)
-  expect(width).toBeGreaterThan(0)
-  expect(width).toBeLessThan(full * 0.8)
-  expect(await selected.count()).toBe(3)
-  // Undo keeps the picks and the note; sending again opens a new window.
-  await undo.click()
-  const send = card.getByRole('button', {
-    name: `Send: answer to message ${asked.id}`,
-    exact: true,
-  })
-  await send.waitFor()
-  expect(await card.locator('[data-note-box] textarea').inputValue()).toBe(
-    'Also rename the tab.\nAnd soon.',
-  )
-  expect(await selected.count()).toBe(3)
-  await send.click()
-  await undo.waitFor()
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await page.keyboard.press('Enter')
   const answer = async () =>
     (await log())?.messages.find((m) => m.re === asked.id && m.from === 'user')
   await until(async () => !!(await answer()))
@@ -164,28 +138,19 @@ it('answers a decisions card with letters, arrows and Enter', async () => {
   // then answers "Noted." instead of asking again.
   await until(async () => (await answer())!.state === 'answered')
 
-  // A fresh card opens with the picks chosen: holding Send for a second sends at once, with no undo window.
+  // A fresh card opens with the recommended picks. Enter advances and sends on the last question.
   await (await conversation.submit({ type: 'input', content: 'ask' }, context)).wait(context)
   await until(async () => (await ask())!.id !== asked.id)
   const second = (await ask())!
   const next = page.locator(`[data-questions-card="message:${second.id}"]`)
   await next.locator('fieldset').nth(2).waitFor()
-  const sendNext = next.getByRole('button', {
-    name: `Send: answer to message ${second.id}`,
-    exact: true,
-  })
-  await sendNext.click()
-  await next.getByRole('button', { name: 'Undo' }).click()
-  await sendNext.waitFor()
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
   const picked = async () =>
     (await log())?.messages.find((m) => m.re === second.id && m.from === 'user')
-  await sendNext.hover()
-  const held = Date.now()
-  await page.mouse.down()
   await until(async () => !!(await picked()))
-  expect(Date.now() - held).toBeLessThan(2500)
-  await page.mouse.up()
-  await page.waitForTimeout(500)
   expect(
     (await log())?.messages.filter((m) => m.re === second.id && m.from === 'user'),
   ).toHaveLength(1)
@@ -219,22 +184,7 @@ it('keeps Enter and letters on a focused link in an option preview', async () =>
   expect(await first()).toBe(true)
 })
 
-it('sends a held answer when the page is left inside the undo window', async () => {
-  const { asked, page, card } = await openCard()
-  await card
-    .getByRole('button', { name: `Send: answer to message ${asked.id}`, exact: true })
-    .click()
-  await card.getByRole('button', { name: 'Undo' }).waitFor()
-  await page.goto('about:blank')
-  const answer = async () =>
-    (await log())?.messages.find((m) => m.re === asked.id && m.from === 'user')
-  await until(async () => !!(await answer()))
-  expect((await answer())!.text).toMatch(/^1a\. .+\n\n2a\. .+\n\n3a\. Land it: yes$/)
-  await until(async () => (await answer())!.state === 'answered')
-})
-
-// Under load the undo window ended while the page was going away: the answer went out as an ordinary fetch, which
-// the unload aborted, and the answer was lost.
+// Leaving the page used to abort the answer request and lose the reply.
 it('keeps an answer that is still in flight when the page is left', async () => {
   const { asked, page, card } = await openCard()
   const held = Promise.withResolvers<void>()
@@ -248,6 +198,11 @@ it('keeps an answer that is still in flight when the page is left', async () => 
     .getByRole('button', { name: `Send: answer to message ${asked.id}`, exact: true })
     .click()
   await requested.promise
+  expect(
+    await card
+      .getByRole('button', { name: `Sending…: answer to message ${asked.id}` })
+      .isDisabled(),
+  ).toBe(true)
   await page.goto('about:blank')
   held.resolve()
   const answer = async () =>

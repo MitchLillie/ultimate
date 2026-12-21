@@ -105,7 +105,8 @@ beforeEach(async () => {
   harness.sources[0].open()
   await vi.advanceTimersByTimeAsync(10)
 })
-afterEach(() => {
+afterEach(async () => {
+  await uiState.flush()
   store.stop()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -131,9 +132,12 @@ it('folds a dismissal and keeps the selected answer if reopening is refused', as
   expect(card.querySelector('[data-questions-card]')).toBeNull()
   await press('Review dismissed question card 5')
   await press('Option 2 · Status line · question 1 · message 5')
+  const note = card.querySelector<HTMLTextAreaElement>('[data-note-box] textarea')!
+  note.setRangeText('Keep this')
+  note.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  flush()
   harness.reject = true
   await press('Send 1 of 2: answer to message 5')
-  await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toMatchObject([
     { source: 'agent', name: 'answer', args: { messageId: 5, reopen: true } },
   ])
@@ -141,6 +145,8 @@ it('folds a dismissal and keeps the selected answer if reopening is refused', as
     'These questions are no longer open',
   )
   expect(card.querySelector('[data-selected]')?.textContent).toContain('Status line')
+  expect(note.value).toBe('Keep this')
+  expect(note.disabled).toBe(false)
 })
 
 it('shows the saved picks, note and open question on a fresh mount', () => {
@@ -205,9 +211,7 @@ it('announces the current choice and rating, and clears picks without advancing'
   await uiState.flush()
 })
 
-it('Escape undoes the answer, then clears the pick, and only then stops a busy run', async ({
-  onTestFinished,
-}) => {
+it('Escape clears the pick before stopping a busy run', async ({ onTestFinished }) => {
   const stopRun = vi.fn<() => void>()
   await registry.setLoaders({
     '/extensions/agent/web.solid.tsx': async () => ({
@@ -229,28 +233,12 @@ it('Escape undoes the answer, then clears the pick, and only then stops a busy r
     uninstall()
     await registry.setLoaders({})
   })
-  const page = renderSolid(() => (
-    <>
-      <MessageQuestions message={message} keys={true} />
-      <div data-composer-target="conversation">
-        <textarea aria-label="Composer" />
-      </div>
-    </>
-  ))
+  renderSolid(() => <MessageQuestions message={message} keys={true} />)
   await press('Option 2 · Status line · question 1 · message 5')
-  await press('Send 1 of 2: answer to message 5')
-  const composer = page.querySelector<HTMLTextAreaElement>('[aria-label="Composer"]')!
-  composer.focus()
   const escape = () =>
     (document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     )
-  escape()
-  composer.blur()
-  flush()
-  await vi.advanceTimersByTimeAsync(3000)
-  expect(stopRun).not.toHaveBeenCalled()
-  expect(harness.actions).toEqual([])
   const option = '[aria-label="Option 2 · Status line · question 1 · message 5"]'
   expect(document.querySelector(option)?.hasAttribute('data-selected')).toBe(true)
   escape()
@@ -262,7 +250,7 @@ it('Escape undoes the answer, then clears the pick, and only then stops a busy r
   expect(stopRun).toHaveBeenCalledOnce()
 })
 
-it('in the undo window, Enter and Escape on another control are that control’s, not the card’s', async () => {
+it('Enter and Escape on another control are that control’s, not the card’s', async () => {
   const page = renderSolid(() => (
     <>
       <MessageQuestions message={{ ...message, id: 12 }} keys={true} />
@@ -270,7 +258,6 @@ it('in the undo window, Enter and Escape on another control are that control’s
     </>
   ))
   await press('Option 2 · Status line · question 1 · message 12')
-  await press('Send 1 of 2: answer to message 12')
   const elsewhere = page.querySelector<HTMLButtonElement>('button:not([aria-label])')!
   elsewhere.focus()
   for (const key of ['Enter', 'Escape']) {
@@ -280,10 +267,10 @@ it('in the undo window, Enter and Escape on another control are that control’s
   }
   await vi.advanceTimersByTimeAsync(0)
   expect(harness.actions).toEqual([])
-  expect(page.querySelector('[aria-label="Undo: answer to message 12"]')).not.toBeNull()
+  expect(page.querySelector('[data-selected]')?.textContent).toContain('Status line')
 })
 
-it('opens the next question on Enter when recommended picks answer every question', async () => {
+it('advances on Enter with recommended picks and sends immediately on the last question', async () => {
   const recommended: Message = {
     ...message,
     id: 9,
@@ -308,11 +295,10 @@ it('opens the next question on Enter when recommended picks answer every questio
   )
   flush()
   expect(current()?.closest('[data-question]')?.getAttribute('data-question')).toBe('1')
-  expect(card.querySelector('[aria-label="Undo: answer to message 9"]')).toBeNull()
+  expect(harness.actions).toEqual([])
   document.body.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
   )
-  await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toEqual([
     {
       name: 'answer',
@@ -326,6 +312,35 @@ it('opens the next question on Enter when recommended picks answer every questio
       source: 'person',
     },
   ])
+})
+
+it('Shift+Enter sends a partial answer immediately and locks the card until it settles', async () => {
+  const request = Promise.withResolvers<void>()
+  const answerWith = vi.fn<() => Promise<void>>(() => request.promise)
+  const card = renderSolid(() => (
+    <MessageQuestions message={message} keys answerWith={answerWith} />
+  ))
+  const key = (value: string) =>
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: value,
+        shiftKey: value === 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  key('b')
+  flush()
+  key('Enter')
+  flush()
+  expect(
+    card.querySelector<HTMLButtonElement>('[aria-label="Sending…: answer to message 5"]')?.disabled,
+  ).toBe(true)
+  key('Enter')
+  expect(answerWith).toHaveBeenCalledOnce()
+  request.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(card.querySelector('[aria-label="Sent: answer to message 5"]')).not.toBeNull()
 })
 
 it('keeps typed drafts without recording them, and records a person picking and sending', async () => {
@@ -348,7 +363,6 @@ it('keeps typed drafts without recording them, and records a person picking and 
   await uiState.flush()
   expect(harness.writers).toEqual(['person'])
   card.querySelector<HTMLButtonElement>('[aria-label="Send 1 of 2: answer to message 8"]')!.click()
-  await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toEqual([
     {
       name: 'answer',
@@ -383,17 +397,16 @@ it.each([
     return event
   }
   const breaks = [key({}), key({ shiftKey: true })]
-  await vi.advanceTimersByTimeAsync(3000)
   expect(breaks.map((event) => event.defaultPrevented)).toEqual([false, false])
   expect(harness.actions).toEqual([])
   key(send)
-  await vi.advanceTimersByTimeAsync(3000)
+  await vi.advanceTimersByTimeAsync(0)
   expect(harness.actions).toMatchObject([
     { name: 'answer', args: { messageId: id, note: 'First line' } },
   ])
 })
 
-it('lets an agent choose, undo a send, send again, and dismiss another card', async () => {
+it('lets an agent choose, send, and dismiss another card', async () => {
   const folded: Message = {
     ...message,
     id: 6,
@@ -436,12 +449,7 @@ it('lets an agent choose, undo a send, send again, and dismiss another card', as
   ).toBe(true)
   await press('Send 1 of 2: answer to message 5')
   await expectDistinctAgentNames(agent)
-  expect(harness.actions).toEqual([])
-  await press('Undo: answer to message 5')
-  await vi.advanceTimersByTimeAsync(3000)
-  expect(harness.actions).toEqual([])
-  await press('Send 1 of 2: answer to message 5')
-  await vi.advanceTimersByTimeAsync(3000)
+  expect(card.querySelector('[aria-label="Sent: answer to message 5"]')).not.toBeNull()
   await press('Dismiss message 6')
   expect(harness.actions).toEqual([
     {
@@ -500,13 +508,11 @@ it('holds Send while a note’s file uploads, then sends it to the asker as an a
   note.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ctrlKey: true }),
   )
-  await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toEqual([])
   finish()
   await vi.advanceTimersByTimeAsync(10)
   flush()
   await press('Send note: answer to message 11')
-  await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toEqual([
     {
       name: 'answer',

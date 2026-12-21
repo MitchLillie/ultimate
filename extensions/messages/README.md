@@ -129,13 +129,16 @@ Under the outgoing `ask` card in the asker's transcript, and under the selected 
 at a time; the others fold to a line with their answer (`1b drop them`) when picked. Kinds: `choice`, `multi`,
 `confirm` (Yes/No), `scale` and `text`; options offer "Something else…", and an option's Markdown `preview` shows beside
 it. Recommended options say "my pick" and start chosen. A note field goes after the answer lines, or alone
-("Send note"). Sending locks the card and turns Send into **Undo** for 3 s; holding Send for 1 s sends at once.
-Dismiss closes the message without an answer. A message without questions gets a one-line answer field.
+("Send note"). Send submits immediately and locks the card while the answer is in flight. If sending fails, the picks
+and note stay editable. Dismiss closes the message without an answer. A message without questions gets a one-line
+answer field.
+
 On desktop, 1–9 or an option's letter (`y`/`n` for Yes/No, `o` for Something else) chooses, ↑/↓ moves, Enter goes to
-the next question or sends, ⇧Enter sends at once, `/` focuses the note (where Enter breaks a line and ⌘Enter or
-Ctrl+Enter sends), Esc clears an answer or, while Undo fills, undoes (so does `u`). Only the shown conversation's newest open card takes these keys, never a card in a layer marked
-`data-receded`. What the user picked and typed lives in durable UI state by message (`ext.questions.cards`, a name kept from before) until the
-card is answered, closed on conclusion or leaves the log.
+the next question or sends on the last one, and ⇧Enter sends from any question. `/` focuses the note (where Enter
+breaks a line and ⌘Enter or Ctrl+Enter sends). Esc clears the current answer. Only the shown conversation's newest
+open card takes these keys, never a card in a layer marked `data-receded`. What the user picked and typed lives in
+durable UI state by message (`ext.questions.cards`, a name kept from before) until the card is answered, closed on
+conclusion or leaves the log.
 
 The answer stays with the original questions in the transcript. Open a question to inspect its options. The card
 shows each sent answer, skipped questions and the note from the structured reply on the message and its delivered
