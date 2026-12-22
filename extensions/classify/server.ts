@@ -77,7 +77,7 @@ const rejected: Record<number, string> = {
 }
 
 function installDirectProvider(host: ExtensionHost) {
-  // Pi upstream: @earendil-works/pi-coding-agent@1.10.0 src/core/model-runtime.ts — native provider registration replaces Pi's remote catalog overlay. Drop when Pi exposes that overlay to native registrations.
+  // Pi upstream: @earendil-works/pi-coding-agent@1.11.0 src/core/model-runtime.ts — native provider registration replaces Pi's remote catalog overlay. Drop when Pi exposes that overlay to native registrations.
   const builtIn = typesafeProvider()
   const auth = builtIn.auth.apiKey
   const models = builtIn.getAllModels?.() ?? []
