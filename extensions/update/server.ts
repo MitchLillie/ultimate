@@ -75,10 +75,14 @@ export const gitIn =
         await exec('git', args, { cwd: root, env: nonInteractiveGitEnv, timeout: 120_000 })
       ).stdout.trim()
     } catch (error) {
-      const { code, stderr = '' } = error as { code?: string | number; stderr?: string }
+      const {
+        code,
+        stderr = '',
+        stdout,
+      } = error as { code?: string | number; stderr?: string; stdout: string }
       throw Object.assign(
         new Error(`git ${args[0]} failed: ${stderr.trim() || String(error)}`, { cause: error }),
-        { code },
+        { code, stdout },
       )
     }
   }
@@ -646,7 +650,7 @@ async function apply(
     const admitAfterFetchBeforeMerge = async (state: Standing) => {
       const landing = await landingRefusalOrClosedStorage(host)
       if (landing || allowMigration) return landing
-      const files = await migrationsInRange(git, state.remote)
+      const files = await migrationsInRange(git, state.localMerge?.upstream ?? state.remote)
       return files.length
         ? `This update includes a migration (${files.join(', ')}) — use Upgrade with @ultimate, or call update with { allowMigration: true } once prepared`
         : undefined

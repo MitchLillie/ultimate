@@ -50,6 +50,7 @@ export type Standing = {
   behind: number
   refused?: string
   diverged?: true
+  localMerge?: { head: string; upstream: string; tree: string }
 }
 
 export async function defaultRemote(git: Git): Promise<{ remote: string; branch: string }> {
@@ -76,8 +77,38 @@ export async function standing(git: Git, target?: string, targetLabel?: string):
   else if (current !== branch)
     result.refused = `The checkout is on ${current || 'a detached HEAD'}, not ${branch}`
   else if (ahead && behind) {
-    result.refused = `${branch} has diverged from ${targetLabel ?? remote}`
-    result.diverged = true
+    if (
+      remote !== originDefault ||
+      (await git(
+        'config',
+        '--local',
+        '--bool',
+        '--default=false',
+        '--get',
+        'ultimate.preserveLocal',
+      )) !== 'true'
+    ) {
+      result.refused = `${branch} has diverged from ${targetLabel ?? remote}`
+      result.diverged = true
+      return result
+    }
+    const head = await git('rev-parse', 'HEAD')
+    const upstream = await git('rev-parse', remote)
+    try {
+      const tree = await git(
+        'merge-tree',
+        '--write-tree',
+        '--name-only',
+        '--no-messages',
+        upstream,
+        head,
+      )
+      result.localMerge = { head, upstream, tree }
+    } catch (error) {
+      if (!isExitCode(1)(error)) throw error
+      const files = (error as { stdout: string }).stdout.trim().split('\n').slice(1)
+      result.refused = `Local changes conflict with ${remote} in ${files.join(', ')}. Merge by hand, then check again`
+    }
   }
   return result
 }
@@ -114,10 +145,34 @@ export async function fastForward(
   const refused = state.behind ? await admitAfterFetchBeforeMerge?.(state) : undefined
   if (refused) throw new Refusal(refused)
   const before = await git('rev-parse', 'HEAD')
+  const merge = state.localMerge
+  let target = state.remote
+  if (merge) {
+    if (
+      before !== merge.head ||
+      (await git('rev-parse', state.remote)) !== merge.upstream ||
+      (await git('branch', '--show-current')) !== branch ||
+      (await git('status', '--porcelain', '--untracked-files=no'))
+    )
+      throw new Refusal('The checkout changed during the update; check again')
+    target = await git(
+      '-c',
+      'user.name=Ultimate',
+      '-c',
+      'user.email=ultimate@localhost',
+      'commit-tree',
+      merge.tree,
+      '-p',
+      before,
+      '-p',
+      merge.upstream,
+      '-m',
+      `Merge ${state.remote} into ${branch} preserving local changes`,
+    )
+  }
   const lockfile =
-    !!state.behind &&
-    !!(await git('diff', '--name-only', 'HEAD', state.remote, '--', 'pnpm-lock.yaml'))
+    !!state.behind && !!(await git('diff', '--name-only', 'HEAD', target, '--', 'pnpm-lock.yaml'))
   if (lockfile) await recordInstallBeforeLockfileChanges?.()
-  if (state.behind) await git('merge', '--ff-only', '--quiet', state.remote)
+  if (state.behind) await git('merge', '--ff-only', '--quiet', target)
   return { ...state, before, after: await git('rev-parse', 'HEAD'), lockfile }
 }

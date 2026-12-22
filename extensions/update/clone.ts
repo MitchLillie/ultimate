@@ -223,7 +223,7 @@ export async function cloneState(
   const range = `HEAD..${state.remote}`
   const [log, files, remoteHead] = await Promise.all([
     git('log', '-5', '--format=%h%x09%s', range),
-    git('diff', '--name-only', 'HEAD', state.remote),
+    git('diff', '--name-only', 'HEAD', state.localMerge?.tree ?? state.remote),
     git('rev-parse', state.remote),
   ])
   const [targetVersion, migrations] = await Promise.all([

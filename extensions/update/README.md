@@ -49,13 +49,19 @@ It refuses, and changes nothing, when:
 
 - the clone has uncommitted changes to tracked files;
 - it is on another branch or detached;
-- it has diverged from origin;
+- it has diverged from origin, unless the clone opts in to preserving local commits and the merge is clean;
 - `channel === 'stable'` and `origin/<default>` has no release tag yet, or `HEAD` is ahead of the latest release tag (waiting for the next release);
 - incoming commits add a `migrations/*.md` guide (excluding `migrations/README.md`), unless `{ allowMigration: true }` is passed;
 - the lander is landing into the clone: on a machine where the clone is also the project, landings fast-forward the same branch. It is checked after the fetch, right before the merge; a landing that starts after that sees the moved branch and retries;
 - another Ultimate holds the clone's lock.
 
 It never stashes, rebases or resets.
+
+## Preserving local commits
+
+For a customized clone tracking the latest upstream commits, choose **nightly** and run `git config --local ultimate.preserveLocal true` in that clone (Git 2.38 or newer). This is off by default. To disable it, run `git config --local --unset ultimate.preserveLocal`.
+
+When the target is `origin/<default branch>` and the histories diverge, the check uses `git merge-tree` to combine upstream with the local changes without touching the checkout. A conflict names the files and blocks the update. Otherwise **Update now** checks again, records both parents in a local merge commit and fast-forwards to it. It does not push. The migration and landing checks still apply.
 
 ## Upgrading with @ultimate (`migrations/`)
 
@@ -65,7 +71,7 @@ On both `stable` and `nightly`, whenever `HEAD...<target>` adds a new `migration
 
 When the clone's only refusal is a diverged branch (commits of its own plus new ones on origin) and the clone is the project this Ultimate serves, the state carries `merge` and the popover offers **Update with @ultimate** instead of the refusal. The item stays brand-coloured, not amber. `merge` checks the state again, sends @ultimate an input naming the branch, the clone and both counts, asking for a coordinator branch that merges `origin/<branch>` with a normal merge (never a rebase, reset or force push), resolves the conflicts it safely can, asks about the rest, runs the checks and lands with `workspace submit`. It then opens @ultimate's conversation. The input is deduplicated per `<head>..<origin head>`, so a second click adds nothing.
 
-Where the clone is not the project (a project run from a separate Ultimate clone), nothing is offered: a branch lives in the project's repository and the lander lands into the project, so it cannot merge into the clone. That clone keeps the plain refusal; merge it by hand.
+Where the clone is not the project and the opt-in above is off, nothing is offered: a branch lives in the project's repository and the lander lands into the project, so it cannot merge into the clone. That clone keeps the plain refusal; merge it by hand.
 
 ## Before anything loads
 
