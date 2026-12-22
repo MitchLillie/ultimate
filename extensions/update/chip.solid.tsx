@@ -569,8 +569,10 @@ function Popup(props: { state: UpdateState; controls: UpdateControls; showRemote
           >
             <div data-update-diverged>
               {branch()} also has {state().ahead} {state().ahead === 1 ? 'commit' : 'commits'} of
-              its own, so it can't fast-forward. @ultimate can merge origin into them on a branch
-              and land it once the checks pass.
+              its own, so it can't fast-forward.{' '}
+              {state().mergeInClone
+                ? '@ultimate can merge origin into them in this clone and commit the merge once the checks pass.'
+                : '@ultimate can merge origin into them on a branch and land it once the checks pass.'}
             </div>
           </Show>
         </Show>

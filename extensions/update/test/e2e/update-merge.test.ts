@@ -96,11 +96,12 @@ it.concurrent('offers no merge while the lander is landing into the clone', asyn
   expect((await post(server, '/api/extensions/update/actions/merge', {})).status).not.toBe(200)
 })
 
-it.concurrent('offers no merge where the clone is not the project', async () => {
+it.concurrent('offers no merge where the clone is outside a Git project', async () => {
   const home = await temp()
   const root = await diverged(home)
   const project = join(home, 'project')
   await mkdir(project)
+  await git(project, 'init', '-q')
   const server = await serve(home, root, project)
   await post(server, '/api/extensions/update/actions/set-channel', { args: { channel: 'nightly' } })
   const state = await post(server, '/api/extensions/update/actions/state', {})
@@ -203,4 +204,43 @@ it.concurrent('persists channel switches, guards migrations pre-switch, hands gu
   expect(switched.status).toBe(200)
   expect(switched.data.result).toMatchObject({ channel: 'nightly' })
   expect((await readSettings(userSettingsPath(home))).update).toEqual({ channel: 'nightly' })
+})
+
+it.concurrent('asks @ultimate to merge in the shared clone itself where the project is no Git repository', async () => {
+  const home = await temp()
+  const root = await diverged(home)
+  const project = join(home, 'project')
+  await mkdir(project)
+  const server = await serve(home, root, project)
+  await post(server, '/api/extensions/update/actions/set-channel', { args: { channel: 'nightly' } })
+  const state = await post(server, '/api/extensions/update/actions/state', {})
+  expect(state.data.result).toMatchObject({ merge: true, mergeInClone: true })
+  expect((await post(server, '/api/extensions/update/actions/merge', {})).status).toBe(200)
+  await server.harness.waitForIdle(context)
+  const standing = await server.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context)
+  const conversation = (await server.harness.conversation(standing!.ultimate, context))!
+  const messages = JSON.stringify((await conversation.context(context)).messages)
+  expect(messages).toContain('a normal git merge origin/main, never a rebase')
+  expect(messages).toContain(`commits the merge on main in ${root}`)
+  expect(messages).toContain('does not call workspace submit')
+})
+
+it.concurrent('offers the merge when local commits preserved on top of origin conflict with it', async () => {
+  const home = await temp()
+  const root = await diverged(home)
+  await git(root, 'config', '--local', 'ultimate.preserveLocal', 'true')
+  const pusher = join(home, 'pusher')
+  await git(home, 'clone', '-q', join(home, 'upstream.git'), pusher)
+  await writeFile(join(pusher, 'README.md'), 'theirs\n')
+  await commit(pusher, '-qam', 'upstream edit')
+  await git(pusher, 'push', '-q', 'origin', 'HEAD:main')
+  await writeFile(join(root, 'README.md'), 'mine\n')
+  await commit(root, '-qam', 'local edit')
+  await git(root, 'fetch', '-q', 'origin')
+  const server = await serve(home, root, root)
+  const state = await post(server, '/api/extensions/update/actions/state', {})
+  expect(state.data.result).toMatchObject({ merge: true })
+  expect(state.data.result.refused).toMatch(
+    /^Local changes conflict with origin\/main in README\.md$/,
+  )
 })

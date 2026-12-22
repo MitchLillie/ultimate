@@ -176,6 +176,13 @@ it('asks @ultimate to merge for an agent only once a person approves', async () 
   expect(await expectApproval('Update with @ultimate', path)).toEqual([{ path, source: 'agent' }])
 })
 
+it('promises a merge committed in the clone, not a landing, when the project is no Git repository', async () => {
+  await mountChip({ refused: 'diverged', merge: true, mergeInClone: true, ahead: 2 })
+  const text = document.body.querySelector('[data-update-diverged]')?.textContent
+  expect(text).toContain('merge origin into them in this clone and commit the merge')
+  expect(text).not.toContain('land')
+})
+
 it('restarts for an agent only once a person approves', async () => {
   await mountChip({ behind: 0, commits: [], restart: true })
   const path = '/api/restart'

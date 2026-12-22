@@ -107,7 +107,8 @@ export async function standing(git: Git, target?: string, targetLabel?: string):
     } catch (error) {
       if (!isExitCode(1)(error)) throw error
       const files = (error as { stdout: string }).stdout.trim().split('\n').slice(1)
-      result.refused = `Local changes conflict with ${remote} in ${files.join(', ')}. Merge by hand, then check again`
+      result.refused = `Local changes conflict with ${remote} in ${files.join(', ')}`
+      result.diverged = true
     }
   }
   return result

@@ -61,7 +61,7 @@ It never stashes, rebases or resets.
 
 For a customized clone tracking the latest upstream commits, choose **nightly** and run `git config --local ultimate.preserveLocal true` in that clone (Git 2.38 or newer). This is off by default. To disable it, run `git config --local --unset ultimate.preserveLocal`.
 
-When the target is `origin/<default branch>` and the histories diverge, the check uses `git merge-tree` to combine upstream with the local changes without touching the checkout. A conflict names the files and blocks the update. Otherwise **Update now** checks again, records both parents in a local merge commit and fast-forwards to it. It does not push. The migration and landing checks still apply.
+When the target is `origin/<default branch>` and the histories diverge, the check uses `git merge-tree` to combine upstream with the local changes without touching the checkout. A conflict names the files and blocks **Update now**; it counts as a diverged branch, so the popover offers **Update with @ultimate** (below) where that applies. Otherwise **Update now** checks again, records both parents in a local merge commit and fast-forwards to it. It does not push. The migration and landing checks still apply.
 
 ## Upgrading with @ultimate (`migrations/`)
 
@@ -69,9 +69,13 @@ On both `stable` and `nightly`, whenever `HEAD...<target>` adds a new `migration
 
 ## Updating with @ultimate
 
-When the clone's only refusal is a diverged branch (commits of its own plus new ones on origin) and the clone is the project this Ultimate serves, the state carries `merge` and the popover offers **Update with @ultimate** instead of the refusal. The item stays brand-coloured, not amber. `merge` checks the state again, sends @ultimate an input naming the branch, the clone and both counts, asking for a coordinator branch that merges `origin/<branch>` with a normal merge (never a rebase, reset or force push), resolves the conflicts it safely can, asks about the rest, runs the checks and lands with `workspace submit`. It then opens @ultimate's conversation. The input is deduplicated per `<head>..<origin head>`, so a second click adds nothing.
+When the clone's only refusal is a diverged branch (commits of its own plus new ones on origin, or preserved local commits that conflict with origin) and @ultimate can merge it, the state carries `merge` and the popover offers **Update with @ultimate** instead of the refusal. The item stays brand-coloured, not amber. `merge` checks the state again, sends @ultimate an input naming the branch, the clone and both counts, asking for a coordinator branch that merges `origin/<branch>` with a normal merge (never a rebase, reset or force push), resolves the conflicts it safely can, asks about the rest and runs the checks. It then opens @ultimate's conversation. The input is deduplicated per `<head>..<origin head>`, so a second click adds nothing.
 
-Where the clone is not the project and the opt-in above is off, nothing is offered: a branch lives in the project's repository and the lander lands into the project, so it cannot merge into the clone. That clone keeps the plain refusal; merge it by hand.
+How the merge lands depends on the project:
+
+- **The clone is the project:** the branch merges in its worktree and lands with `workspace submit`.
+- **The project is no Git repository** (a shared clone serving a plain folder): its branches run unisolated, so the state also carries `mergeInClone` and the branch merges and commits on `<branch>` in the clone itself, with no push and no `workspace submit`. The popover says so instead of promising a landing.
+- **The clone sits outside a Git project:** nothing is offered. A branch lives in the project's repository and the lander lands into the project, so it cannot merge into the clone. That clone keeps the plain refusal; merge it by hand.
 
 ## Before anything loads
 

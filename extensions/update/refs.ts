@@ -60,10 +60,13 @@ export type UpdateState = {
   /** Why Update refuses: uncommitted changes, another branch, diverged, the lander landing. */
   refused?: string
   /**
-   * The only refusal is a diverged branch, and the clone is the project this Ultimate serves: `merge` asks @ultimate to
-   * merge origin into it through a branch the lander lands.
+   * The only refusal is a diverged branch (or a conflict with the local commits preserved on top of origin), and
+   * @ultimate can merge it: the clone is the project this Ultimate serves (a branch the lander lands), or the project is
+   * not a Git repository (`mergeInClone`: a branch merges and commits in the clone itself).
    */
   merge?: true
+  /** With `merge`: the merge is committed in the clone directly, with no lander. */
+  mergeInClone?: true
   /** Why the last fetch failed; the counts are from the fetch before. */
   error?: string
   /** When origin was last fetched (ms), by any Ultimate on this clone. */

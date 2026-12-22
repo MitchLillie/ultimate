@@ -16,6 +16,7 @@ import { readJson, writeJson } from '../../lib/json-file.ts'
 import { postAction, remoteMachines } from '../../lib/remote.ts'
 import { compareUrl } from '../../lib/compare.shared.ts'
 import { exec } from '../../lib/exec.ts'
+import { inWorkTree } from '../../lib/git.ts'
 import {
   cloneWideUpdateLock,
   installedSince,
@@ -500,6 +501,7 @@ async function refresh(host: ExtensionHost, fetchAndSummarizeUnderLock: boolean,
       )
     : undefined
   const landingNow = rest.behind ? await landingRefusalOrClosedStorage(host) : undefined
+  const mergeHow = diverged && !landingNow ? await mergeMode(host, devCheckout) : undefined
   const next: UpdateState = {
     root,
     head,
@@ -507,7 +509,8 @@ async function refresh(host: ExtensionHost, fetchAndSummarizeUnderLock: boolean,
     autoRestartWhenIdle,
     ...(summary ? { summary } : {}),
     refused: rest.refused ?? landingNow,
-    ...(diverged && !landingNow && devCheckout ? { merge: true as const } : {}),
+    ...(mergeHow ? { merge: true as const } : {}),
+    ...(mergeHow === 'clone' ? { mergeInClone: true as const } : {}),
     ...(error ? { error } : {}),
     ...(repo && remoteHead ? { compare: compareUrl(repo, head, remoteHead) } : {}),
     install: !!shared.failed || (await installOwed(root)),
@@ -535,11 +538,29 @@ async function locallyRefreshedState(host: ExtensionHost) {
 const isSelfHostedClone = async (host: ExtensionHost) =>
   (await realpath(host.ultimateRoot)) === (await realpath(host.projectRoot))
 
-const mergeInput = (branch: string, root: string, ahead: number, behind: number) =>
+async function mergeMode(host: ExtensionHost, devCheckout: boolean) {
+  if (devCheckout) return 'land' as const
+  return (await inWorkTree(host.projectRoot)) ? undefined : ('clone' as const)
+}
+
+const mergeInput = (
+  branch: string,
+  root: string,
+  ahead: number,
+  behind: number,
+  how: 'land' | 'clone',
+) =>
   [
     `Update with @ultimate: ${branch} in ${root} has diverged from origin/${branch} (${ahead} local ${ahead === 1 ? 'commit' : 'commits'}, ${behind} new upstream), so Update now can't fast-forward it.`,
-    `Start a coordinator branch that merges origin/${branch} into ${branch} in its worktree: git fetch origin, then a normal git merge origin/${branch}, never a rebase, reset or force push.`,
-    'It resolves the conflicts it can resolve safely, sends the unclear ones back as decisions, runs the checks and the tests covering the conflicts, and lands the merge with workspace submit.',
+    ...(how === 'land'
+      ? [
+          `Start a coordinator branch that merges origin/${branch} into ${branch} in its worktree: git fetch origin, then a normal git merge origin/${branch}, never a rebase, reset or force push.`,
+          'It resolves the conflicts it can resolve safely, sends the unclear ones back as decisions, runs the checks and the tests covering the conflicts, and lands the merge with workspace submit.',
+        ]
+      : [
+          `This project is not a Git repository, so no lander can land into the clone: start a coordinator branch that merges directly in ${root}. On ${branch} there: git fetch origin, then a normal git merge origin/${branch}, never a rebase, reset or force push.`,
+          `It resolves the conflicts it can resolve safely, keeping both the upstream changes and the local ones, sends the unclear ones back as decisions, runs the checks and the tests covering the conflicts, then commits the merge on ${branch} in ${root}. It does not push and does not call workspace submit.`,
+        ]),
     'Afterwards the update item asks for any restart the upstream changes need.',
   ].join('\n')
 
@@ -548,6 +569,7 @@ function upgradeInput(
   clone: Awaited<ReturnType<typeof cloneState>> & { remoteHead: string; migrations: string[] },
   guides: { path: string; body: string }[],
   truncated: boolean,
+  mergeInClone: boolean,
 ) {
   const targetLabel = clone.targetTag ?? `origin/${clone.branch ?? 'main'}`
   const versionJump =
@@ -559,13 +581,15 @@ function upgradeInput(
     `Update paused before touching disk because this range adds ${clone.migrations.join(', ')}.`,
     ...(clone.diverged && clone.branch
       ? [
-          `Note: ${clone.branch} also has ${clone.ahead} local ${clone.ahead === 1 ? 'commit' : 'commits'} diverged from ${targetLabel}; merge on a coordinator branch (git merge, never rebase/reset/force-push) after preparing.`,
+          `Note: ${clone.branch} also has ${clone.ahead} local ${clone.ahead === 1 ? 'commit' : 'commits'} diverged from ${targetLabel}; merge on a coordinator branch (git merge, never rebase/reset/force-push) after preparing${mergeInClone ? `, committing the merge directly in ${root} (this project is not a Git repository, so there is no lander; no push, no workspace submit)` : ''}.`,
         ]
       : []),
     '1. Review the incoming migration guide(s) below (read pre-switch via git show) and inspect this project and ~/.ultimate/settings.json as needed.',
     '2. Explain what will change, take backups, do pre-switch prep, and ask the user before switching code.',
     clone.diverged
-      ? '3. Once prepared, merge the incoming commits on a coordinator branch and land with workspace submit.'
+      ? mergeInClone
+        ? `3. Once prepared, merge the incoming commits on a coordinator branch that commits the merge directly in ${root}.`
+        : '3. Once prepared, merge the incoming commits on a coordinator branch and land with workspace submit.'
       : "3. Once confirmed, apply with codemode: `tools.action({ extension: 'update', action: 'update', args: { allowMigration: true } })`.",
     '4. If server/shared or packages changed, call `restart` — your run resumes in the new version with this context for any post-restart steps.',
     ...guides.flatMap((guide) => ['', `--- ${guide.path} ---`, guide.body.trimEnd()]),
@@ -853,7 +877,13 @@ export const actions = {
     })
     return submitToUltimate(
       host,
-      mergeInput(latest.branch!, latest.root, latest.ahead ?? 0, latest.behind),
+      mergeInput(
+        latest.branch!,
+        latest.root,
+        latest.ahead ?? 0,
+        latest.behind,
+        latest.mergeInClone ? 'clone' : 'land',
+      ),
       `update-merge:${head}..${remoteHead}`,
     )
   }),
@@ -878,6 +908,7 @@ export const actions = {
         { ...clone, remoteHead: clone.remoteHead, migrations: clone.migrations },
         guides,
         truncated,
+        latest.mergeInClone === true,
       ),
       `update-upgrade:${clone.head}..${clone.remoteHead}`,
     )
