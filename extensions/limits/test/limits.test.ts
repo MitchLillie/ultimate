@@ -52,8 +52,16 @@ it('reads the Codex usage response and refuses one without windows', () => {
   const body = {
     plan_type: 'pro',
     rate_limit: {
-      primary_window: { used_percent: 65, limit_window_seconds: 604800, reset_at: 1796194809 },
-      secondary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: 1795960000 },
+      primary_window: {
+        used_percent: 65,
+        limit_window_seconds: 604800,
+        reset_at: 1796194809,
+      },
+      secondary_window: {
+        used_percent: 12,
+        limit_window_seconds: 18000,
+        reset_at: 1795960000,
+      },
     },
   }
   expect(codexReading(body, now)).toEqual({
@@ -71,7 +79,11 @@ it('reads the Codex usage response and refuses one without windows', () => {
 it('keeps the last Codex windows when a refresh fails, and never stores provider text', async () => {
   const doc: LimitsState = { readings: {} }
   const good = codexReading(
-    { rate_limit: { primary_window: { used_percent: 65, limit_window_seconds: 604800 } } },
+    {
+      rate_limit: {
+        primary_window: { used_percent: 65, limit_window_seconds: 604800 },
+      },
+    },
     now,
   )!
   apply(doc, 'openai-codex', good, now)
@@ -84,15 +96,24 @@ it('keeps the last Codex windows when a refresh fails, and never stores provider
     throw new TypeError(`Invalid header value "Bearer ${token}"`)
   }) as typeof fetch
   apply(doc, 'openai-codex', await fetchCodex(async () => token, now + 1, quotes), now + 1)
-  expect(doc.readings['openai-codex']).toEqual({ ...good, error: 'request failed' })
+  expect(doc.readings['openai-codex']).toEqual({
+    ...good,
+    error: 'request failed',
+  })
   const refusedLogin = async () => {
     throw new Error(`token response missing field: {"access":"${token}"}`)
   }
   apply(doc, 'openai-codex', await fetchCodex(refusedLogin, now + 2, quotes), now + 2)
-  expect(doc.readings['openai-codex']).toEqual({ ...good, error: 'login unavailable' })
+  expect(doc.readings['openai-codex']).toEqual({
+    ...good,
+    error: 'login unavailable',
+  })
   const empty = async () => Response.json({})
   apply(doc, 'openai-codex', await fetchCodex(async () => token, now + 3, empty), now + 3)
-  expect(doc.readings['openai-codex']).toEqual({ ...good, error: 'unexpected response' })
+  expect(doc.readings['openai-codex']).toEqual({
+    ...good,
+    error: 'unexpected response',
+  })
   log.mockRestore()
   expect(JSON.stringify(doc)).not.toContain('secret')
   expect(logged.join('\n')).not.toContain('secret')
@@ -102,6 +123,8 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
   const models = createModels()
   const faux = fauxProvider({ provider: 'claude-code' })
   models.setProvider(faux.provider)
+  const codexFaux = fauxProvider({ provider: 'openai-codex' })
+  models.setProvider(codexFaux.provider)
   storage.close = async () => {}
   const registry = createRegistry()
   let harness!: Harness
@@ -115,21 +138,25 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
     modelRuntime: {
       getProviderAuthStatus: () => ({ configured: codex }),
       isUsingOAuth: () => codex,
-      getAuth: async () => ({ auth: { apiKey: 'header.eyJ4IjoxfQ.signature' } }),
+      getAuth: async () => ({
+        auth: { apiKey: 'header.eyJ4IjoxfQ.signature' },
+      }),
     },
   } as unknown as Parameters<typeof limits>[0]
   const extension = limits(host) as Extension
   registry.install(extension)
   harness = await Harness.open(storage, { models, registry }, context)
   cleanups.push(() => harness.close(context))
-  await harness.root(context, { agent: { model: { provider: 'claude-code', modelId: 'faux-1' } } })
+  await harness.root(context, {
+    agent: { model: { provider: 'claude-code', modelId: 'faux-1' } },
+  })
   if (seed)
     await harness.commit(
       async (tx) => Object.assign(await tx.doc(docs[0], ROOT_CONVERSATION_ID), seed),
       context,
     )
   for (const opener of openers) await opener()
-  return { harness, faux, storage }
+  return { harness, faux, codexFaux, storage }
 }
 
 it('a failed Codex request is not repeated by a reopen within 10 minutes', async () => {
@@ -138,7 +165,9 @@ it('a failed Codex request is not repeated by a reopen within 10 minutes', async
   try {
     const hourAgo = Date.now() - 3600_000
     const old = { at: hourAgo, windows: [{ name: 'seven_day', used: 65 }] }
-    const first = await launch(undefined, true, { readings: { 'openai-codex': old } })
+    const first = await launch(undefined, true, {
+      readings: { 'openai-codex': old },
+    })
     const read = (harness: Harness) => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
     await until(async () => !!(await read(first.harness))?.readings['openai-codex'].error)
     expect((await read(first.harness))!.readings['openai-codex'].at).toBe(hourAgo)
@@ -177,10 +206,19 @@ it('gives each subscription its own highest open window, leaving out windows pas
     at: now,
     windows: [
       { name: 'seven_day', used: 49, resetsAt: now + 3600_000 },
-      { name: 'five_hour', used: 100, resetsAt: now - 1, limited: true as const },
+      {
+        name: 'five_hour',
+        used: 100,
+        resetsAt: now - 1,
+        limited: true as const,
+      },
     ],
   }
-  expect(usage(claude, now)).toEqual({ used: 49, limited: false, stale: false })
+  expect(usage(claude, now)).toEqual({
+    used: 49,
+    limited: false,
+    stale: false,
+  })
   const codex = {
     at: now - STALE - 1,
     windows: [
@@ -199,7 +237,9 @@ it('gives each subscription its own highest open window, leaving out windows pas
 it('refreshes Codex every 10 minutes while the host runs, without an answer', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now })
   const body = {
-    rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 604800 } },
+    rate_limit: {
+      primary_window: { used_percent: 20, limit_window_seconds: 604800 },
+    },
   }
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(body))
   vi.stubGlobal('fetch', fetch)
@@ -216,5 +256,50 @@ it('refreshes Codex every 10 minutes while the host runs, without an answer', as
   } finally {
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  }
+})
+
+it('a Codex usage-limit error asks for a new reading within 10 minutes, once', async () => {
+  const body = {
+    rate_limit: {
+      primary_window: { used_percent: 100, limit_window_seconds: 18000 },
+    },
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(body))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const askedAt = Date.now() - 2 * 60_000
+    const stale = { at: askedAt, windows: [{ name: 'five_hour', used: 47 }] }
+    const { harness, codexFaux } = await launch(undefined, true, {
+      readings: { 'openai-codex': stale },
+      codexAskedAt: askedAt,
+    })
+    const child = await harness.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: { provider: 'openai-codex', modelId: 'faux-1' } },
+      },
+      context,
+    )
+    const read = () => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+    const answer = async (message: AssistantMessage) => {
+      codexFaux.setResponses([message])
+      await (await child.submit({ type: 'input', content: 'hi' }, context)).wait(context)
+    }
+    await answer(fauxAssistantMessage('ok'))
+    expect(fetch).not.toHaveBeenCalled()
+    const limited = fauxAssistantMessage('', {
+      stopReason: 'error',
+      errorMessage: 'Codex error: The usage limit has been reached',
+    })
+    await answer(limited)
+    await until(async () => (await read())?.readings['openai-codex'].windows[0].used === 100)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((await read())!.codexAskedAt).toBeGreaterThan(askedAt)
+    await answer(limited)
+    await answer(fauxAssistantMessage('ok'))
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
   }
 })

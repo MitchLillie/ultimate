@@ -7,12 +7,10 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const number = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined
 
-const seconds = (value: unknown) => {
+const resetsAt = (value: unknown) => {
   const at = number(value)
-  return at === undefined ? undefined : at * 1000
+  return at === undefined ? {} : { resetsAt: at * 1000 }
 }
-
-const resetAt = (at: number | undefined) => (at === undefined ? {} : { resetsAt: at })
 
 export function claudeReading(
   message: AssistantMessage,
@@ -32,7 +30,7 @@ export function claudeReading(
     windows.push({
       name,
       used: utilization * 100,
-      ...resetAt(seconds(value.resetsAt)),
+      ...resetsAt(value.resetsAt),
       ...(value.status === 'rejected' ? { limited: true as const } : {}),
     })
   }
@@ -60,7 +58,7 @@ export function codexReading(body: unknown, at: number): Reading | undefined {
     windows.push({
       name: windowName(number(value.limit_window_seconds)),
       used,
-      ...resetAt(seconds(value.reset_at)),
+      ...resetsAt(value.reset_at),
       ...(used >= 100 ? { limited: true as const } : {}),
     })
   }
