@@ -3,10 +3,9 @@ import { Popover, PopoverContent } from '@/components/ui/popover.solid.tsx'
 import { StatusPopoverTrigger } from '@/components/ui/status-trigger.solid.tsx'
 import { ROOT, cn, formatAgo, formatDuration, useDocOf, useNow } from '@/sdk/solid'
 import { ClaudeMark, OpenAIMark } from './marks.solid.tsx'
+import { hasReset, level, usage } from './usage.shared.ts'
 import { LimitsDoc } from './refs.ts'
-import type { Reading, Window } from './refs.ts'
-
-export const STALE = 6 * 3600_000
+import type { Reading } from './refs.ts'
 
 const PROVIDERS = [
   { id: 'claude-code', name: 'Claude Code', Mark: ClaudeMark },
@@ -22,12 +21,6 @@ const LABELS: Record<string, string> = {
 const label = (name: string) => LABELS[name] ?? name.replaceAll('_', ' ')
 const rank = (name: string) => (name.startsWith('seven_day') ? 0 : 1)
 
-const hasReset = (window: Window, now: number) =>
-  window.resetsAt !== undefined && window.resetsAt <= now
-
-export const level = (used: number, limited?: boolean) =>
-  limited || used >= 95 ? 'error' : used >= 80 ? 'warning' : undefined
-
 const tone = (used: number, limited?: boolean) =>
   ({ error: 'text-error', warning: 'text-warning', none: undefined })[
     level(used, limited) ?? 'none'
@@ -35,20 +28,6 @@ const tone = (used: number, limited?: boolean) =>
 
 const resetLine = (at: number, now: number) =>
   `resets ${new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })} · in ${formatDuration(at - now).replace(/ \d+[ms]$/, '')}`
-
-export function highest(readings: Record<string, Reading>, now: number) {
-  const open = Object.values(readings)
-    .flatMap((reading) => reading.windows)
-    .filter((window) => !hasReset(window, now))
-  if (!open.length) return undefined
-  return {
-    used: Math.max(...open.map((window) => window.used)),
-    limited: open.some((window) => window.limited),
-  }
-}
-
-export const stale = (readings: Record<string, Reading>, now: number) =>
-  Object.values(readings).every((reading) => !reading.windows.length || reading.at + STALE < now)
 
 function Bar(props: { used: number; limited?: boolean }) {
   return (
@@ -119,36 +98,59 @@ function Section(props: { provider: (typeof PROVIDERS)[number]; reading: Reading
 export function Chip() {
   const doc = useDocOf(() => ROOT, LimitsDoc)
   const now = useNow(60_000)
-  const readings = () => doc()?.readings ?? {}
   const providers = createMemo(() =>
     PROVIDERS.flatMap((provider) => {
-      const reading = readings()[provider.id]
+      const reading = doc()?.readings[provider.id]
       return reading ? [{ provider, reading }] : []
     }),
   )
-  const top = () => highest(readings(), now())
-  const dim = () => stale(readings(), now())
+  const shown = () =>
+    PROVIDERS.flatMap((provider) => {
+      const used = usage(doc()?.readings[provider.id], now())
+      return used ? [{ provider, ...used }] : []
+    })
+  const worst = () =>
+    shown()
+      .map(({ used, limited }) => level(used, limited))
+      .reduce<string | undefined>(
+        (found, next) => (found === 'error' ? found : (next ?? found)),
+        undefined,
+      )
+  const described = () =>
+    shown()
+      .map(
+        ({ provider, used, limited, stale }) =>
+          `${provider.name} ${Math.round(used)}%${limited ? ' limited' : ''}${stale ? ' (stale)' : ''}`,
+      )
+      .join(', ')
   return (
-    <Show when={providers().some(({ reading }) => reading.windows.length)}>
+    <Show when={shown().length}>
       <Popover>
         <StatusPopoverTrigger
-          aria-label="Subscription usage limits"
-          class={cn(dim() && 'text-muted-foreground/60')}
-          data-limits={level(top()?.used ?? 0, top()?.limited) ?? 'ok'}
+          aria-label={`Subscription usage limits: ${described()}`}
+          data-limits={worst() ?? 'ok'}
         >
-          <span
-            class={cn('flex items-center gap-1', !dim() && tone(top()?.used ?? 0, top()?.limited))}
-          >
-            <span class="flex w-6">
-              <Bar used={top()?.used ?? 0} limited={top()?.limited} />
-            </span>
-            <span class="tabular-nums">{top() ? `${Math.round(top()!.used)}%` : 'reset'}</span>
+          <span class="flex items-center gap-2">
+            <For each={shown()} keyed={({ provider }) => provider.id}>
+              {(item) => (
+                <span
+                  class={cn(
+                    'flex items-center gap-1',
+                    item().stale ? 'text-muted-foreground/60' : tone(item().used, item().limited),
+                  )}
+                  data-limits-provider={item().provider.id}
+                >
+                  {item().provider.Mark({ class: 'size-3' })}
+                  <span class="tabular-nums">{Math.round(item().used)}%</span>
+                </span>
+              )}
+            </For>
           </span>
         </StatusPopoverTrigger>
         <PopoverContent align="end" class="w-72 divide-y divide-border/70 p-0 font-mono" side="top">
           <For each={providers()} keyed={({ provider }) => provider.id}>
-            {(shown) => (
-              <Section provider={shown().provider} reading={shown().reading} now={now()} />
+            {(listed) => (
+              <Section provider={listed().provider} reading={listed().reading} now={now()} />
             )}
           </For>
         </PopoverContent>

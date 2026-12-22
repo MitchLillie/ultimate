@@ -8,6 +8,7 @@ import {
 } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { inProcess } from '../../lib/errors.shared.ts'
+import { every } from '../../lib/timers.shared.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 import { claudeReading, codexReading } from './readings.ts'
 import { LimitsDoc } from './refs.ts'
@@ -114,16 +115,18 @@ export default function limits(host: Host) {
       why,
       work.catch((error: unknown) => console.error('limits: recording a reading failed:', error)),
     )
-  host.onOpen(async () => {
-    record('a usage reading is advisory: the next Codex answer asks again', refreshCodex())
+  const askCodex = () =>
+    record('a usage reading is advisory: the next Codex answer or tick asks again', refreshCodex())
+  host.onOpen(async (opened) => {
+    askCodex()
+    opened.defer(every(CODEX_EVERY, askCodex, { unref: true }))
   })
   return defineExtension({
     name: 'limits',
     hooks: [
       hook(GenerationTask, {
         afterResponse(message) {
-          if (message.provider === CODEX)
-            record('a usage reading is advisory: the next Codex answer asks again', refreshCodex())
+          if (message.provider === CODEX) askCodex()
           if (message.provider !== CLAUDE) return
           const now = Date.now()
           const reading = claudeReading(message, now, claudePlanLabel(host))

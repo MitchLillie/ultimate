@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { until } from '../../../test/helpers.ts'
 import { claudeReading, codexReading } from '../readings.ts'
 import limits, { apply, docs, fetchCodex } from '../server.ts'
+import { STALE, level, usage } from '../usage.shared.ts'
 import type { LimitsState } from '../refs.ts'
 
 const now = Date.parse('2026-11-29T12:00:00Z')
@@ -105,9 +106,12 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
   const registry = createRegistry()
   let harness!: Harness
   const openers: (() => Promise<void>)[] = []
+  const opened = new AsyncDisposableStack()
+  cleanups.push(() => opened.disposeAsync())
   const host = {
     harness: () => harness,
-    onOpen: (opener: () => Promise<void>) => void openers.push(opener),
+    onOpen: (opener: (opened: AsyncDisposableStack) => Promise<void>) =>
+      void openers.push(() => opener(opened)),
     modelRuntime: {
       getProviderAuthStatus: () => ({ configured: codex }),
       isUsingOAuth: () => codex,
@@ -166,4 +170,51 @@ it("a Claude Code answer in any conversation updates conversation 1's reading", 
     49, 100,
   ])
   expect(await harness.snapshot(docs[0], child.id, context)).toBeUndefined()
+})
+
+it('gives each subscription its own highest open window, leaving out windows past their reset', () => {
+  const claude = {
+    at: now,
+    windows: [
+      { name: 'seven_day', used: 49, resetsAt: now + 3600_000 },
+      { name: 'five_hour', used: 100, resetsAt: now - 1, limited: true as const },
+    ],
+  }
+  expect(usage(claude, now)).toEqual({ used: 49, limited: false, stale: false })
+  const codex = {
+    at: now - STALE - 1,
+    windows: [
+      { name: 'seven_day', used: 81 },
+      { name: 'five_hour', used: 100, limited: true as const },
+    ],
+  }
+  expect(usage(codex, now)).toEqual({ used: 100, limited: true, stale: true })
+  expect(level(49, false)).toBeUndefined()
+  expect(level(81, false)).toBe('warning')
+  expect(level(12, true)).toBe('error')
+  expect(usage({ at: now, windows: [], error: 'not logged in' }, now)).toBeUndefined()
+  expect(usage(undefined, now)).toBeUndefined()
+})
+
+it('refreshes Codex every 10 minutes while the host runs, without an answer', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now })
+  const body = {
+    rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 604800 } },
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(body))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const { harness } = await launch(undefined, true)
+    const read = () => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+    await until(async () => (await read())?.readings['openai-codex']?.at === now)
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    body.rate_limit.primary_window.used_percent = 30
+    await vi.advanceTimersByTimeAsync(60_000)
+    await until(async () => (await read())?.readings['openai-codex']?.windows[0].used === 30)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
