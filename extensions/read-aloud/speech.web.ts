@@ -90,7 +90,6 @@ export type SpeechEvents = {
 export type SpeechEngine = {
   say: (text: string, rate: number, events: SpeechEvents) => void
   prefetch?: (text: string) => void
-  unlock?: () => void
   halt: () => void
   reset: () => void
 }
@@ -110,26 +109,24 @@ function queueSystemSpeech(
   text: string,
   options: {
     rate?: number
-    volume?: number
     start?: () => void
     boundary?: (charIndex: number) => void
     end: () => void
-    error?: (code: SpeechSynthesisErrorCode) => void
+    error: (code: SpeechSynthesisErrorCode) => void
   },
 ) {
   const synth = globalThis.speechSynthesis
   if (!synth) return options.end()
   const utterance = new SpeechSynthesisUtterance(text)
-  const { rate, volume, start, boundary, end, error } = options
+  const { rate, start, boundary, end, error } = options
   if (rate !== undefined) utterance.rate = rate
-  if (volume !== undefined) utterance.volume = volume
   if (start) utterance.addEventListener('start', () => start())
   if (boundary)
     utterance.addEventListener('boundary', (event) => {
       if (!event.name || event.name === 'word') boundary(event.charIndex)
     })
   utterance.addEventListener('end', () => end())
-  if (error) utterance.addEventListener('error', (event) => error(event.error))
+  utterance.addEventListener('error', (event) => error(event.error))
   synth.speak(utterance)
 }
 
@@ -138,7 +135,6 @@ export function speakSystem(text: string): Promise<void> {
 }
 
 export function systemVoice(): SpeechEngine {
-  let primed = false
   return {
     say(text, rate, events) {
       globalThis.speechSynthesis?.cancel()
@@ -147,11 +143,6 @@ export function systemVoice(): SpeechEngine {
         rate,
         error: (code) => (code === 'not-allowed' ? events.blocked() : events.end()),
       })
-    },
-    unlock() {
-      const synth = globalThis.speechSynthesis
-      if (primed || !synth || synth.speaking) return
-      queueSystemSpeech(' ', { volume: 0, end: () => (primed = true) })
     },
     halt: () => globalThis.speechSynthesis?.cancel(),
     reset: () => globalThis.speechSynthesis?.cancel(),
@@ -194,9 +185,6 @@ function atMost(text: string) {
   return [...parts, rest].filter((part) => part.trim())
 }
 
-const SILENCE =
-  'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA=='
-
 export function fetchedVoice(options: {
   load: (text: string, signal: AbortSignal) => Promise<string>
   audio: AudioLike
@@ -233,7 +221,6 @@ export function fetchedVoice(options: {
     slot(signal).then(() => options.load(part, signal).finally(release))
   const fetched = new Map<string, { controller: AbortController; parts: Promise<string>[] }>()
   let turn = 0
-  let unlocked = false
   let clipEvents: Partial<Record<'playing' | 'ended' | 'error', () => void>> = {}
   for (const type of ['playing', 'ended', 'error'] as const)
     audio.addEventListener(type, () => clipEvents[type]?.())
@@ -276,10 +263,11 @@ export function fetchedVoice(options: {
       clipEvents = events
       audio.src = src
       audio.playbackRate = rate
-      void audio
-        .play()
-        .then(() => (unlocked = true))
-        .catch((error: unknown) => clipEvents === events && (settle(), reject(error)))
+      void audio.play().catch((error: unknown) => {
+        if (clipEvents !== events) return
+        settle()
+        reject(error)
+      })
     })
   async function play(text: string, rate: number, events: SpeechEvents, mine: number) {
     const parts = request(text)
@@ -311,14 +299,6 @@ export function fetchedVoice(options: {
       inProcess('a sentence plays only on this open page', play(text, rate, events, turn))
     },
     prefetch: (text) => void request(text),
-    unlock() {
-      if (unlocked || clipEvents.ended) return
-      audio.src = SILENCE
-      void audio
-        .play()
-        .then(() => (unlocked = true))
-        .catch(overshadowed)
-    },
     halt,
     reset() {
       halt()

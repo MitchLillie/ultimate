@@ -58,7 +58,7 @@ function fakeVoice(options: { refuse?: () => Error | undefined; slots?: number }
     selected = to
     player.switched()
   }
-  return { player, engine, requests, request, audio, failures, select, spoken }
+  return { player, requests, request, audio, failures, select, spoken }
 }
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve))
@@ -238,25 +238,6 @@ it('a refusal from a sentence that was cut off never pauses the one playing now'
   player.play(0)
   refusals[0]()
   expect(player.state.get()).toMatchObject({ key: 'b', playing: true, blocked: false })
-})
-
-it('a tap unlocks the one audio element that later sentences play through, without cutting off a clip', async () => {
-  const { player, engine, request, audio } = fakeVoice()
-  engine.unlock!()
-  expect(audio.played).toEqual([[expect.stringMatching(/^data:audio\/wav;base64,/), 1]])
-  audio.end()
-  player.load('turn', [], true)
-  for (const sentence of splitReply([{ text: 'One. Two. ', final: false }]).sentences)
-    player.push('turn', sentence)
-  await flush()
-  request('One.').resolve('data:one')
-  await until(() => audio.played.length === 2)
-  engine.unlock!()
-  expect(audio.src).toBe('data:one')
-  request(' Two.').resolve('data:two')
-  audio.end()
-  await until(() => audio.played.length === 3)
-  expect(audio.played.map(([src]) => src).slice(1)).toEqual(['data:one', 'data:two'])
 })
 
 it('switching to the system voice stops OpenAI work and reads new sentences with the system voice', async () => {

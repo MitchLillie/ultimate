@@ -33,7 +33,6 @@ vi.mock('@/sdk/solid', async () => {
 const said: string[] = []
 const utterances: { listeners: Map<string, (event: unknown) => void> }[] = []
 vi.stubGlobal('speechSynthesis', {
-  speaking: false,
   cancel() {},
   speak: (utterance: { text: string; listeners: Map<string, (event: unknown) => void> }) => {
     said.push(utterance.text)
@@ -115,21 +114,19 @@ it('a click on a section plays it: from where it was read, or preparing from tha
   stop()
 })
 
-it('a tap primes the system voice, and a voice the browser refuses waits paused for ▶', async () => {
+it('a system voice the browser refuses waits paused for ▶', async () => {
   stop()
   said.length = 0
   prepares.length = 0
-  dispatchEvent(new Event('pointerdown'))
-  expect(said).toEqual([' '])
   read(conversation, 4, 'Blocked.')
   prepares[0].resolve({ sections: 1, spoken: 'Blocked here.' })
-  await vi.waitFor(() => expect(said.at(-1)).toBe('Blocked here.'))
+  await vi.waitFor(() => expect(said).toEqual(['Blocked here.']))
   utterances.at(-1)!.listeners.get('error')!({ error: 'not-allowed' })
   expect(current()).toMatchObject({ entry: 4, status: 'paused', blocked: true })
   expect(current()?.error).toBeUndefined()
   resume()
   expect(current()).toMatchObject({ entry: 4, status: 'playing', blocked: false })
-  expect(said.at(-1)).toBe('Blocked here.')
+  expect(said).toEqual(['Blocked here.', 'Blocked here.'])
   expect(prepares).toHaveLength(1)
   stop()
 })

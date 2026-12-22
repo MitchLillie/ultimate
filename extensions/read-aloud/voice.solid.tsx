@@ -83,15 +83,6 @@ export const speech = createRoot(() => {
     },
     () => player.switched(),
   )
-  for (const type of ['pointerdown', 'pointerup', 'keydown'] as const)
-    addEventListener(
-      type,
-      () => {
-        for (const engine of engines.values()) engine.unlock?.()
-        system.unlock?.()
-      },
-      { capture: true },
-    )
   return {
     ...player,
     load(

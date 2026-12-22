@@ -73,9 +73,11 @@ beforeEach(() => {
 const speakWith = async (synth: FakeSynth, chosen: unknown) => {
   harness.chosen = chosen
   vi.stubGlobal('speechSynthesis', synth)
+  const play = vi.fn<HTMLAudioElement['play']>().mockResolvedValue(undefined)
   vi.stubGlobal(
     'Audio',
     class {
+      play = play
       addEventListener() {}
     },
   )
@@ -86,8 +88,16 @@ const speakWith = async (synth: FakeSynth, chosen: unknown) => {
     speech.load('reply', [], true)
     speech.push('reply', splitSentences('Hello there.', true).sentences[0])
   }
-  return { speech, say }
+  return { speech, say, play }
 }
+
+it('idle pointer and keyboard input starts neither system speech nor provider audio', async () => {
+  const { play } = await speakWith(new FakeSynth(), { provider: 'openai', id: 'cedar' })
+  for (const type of ['pointerdown', 'pointerup', 'keydown'])
+    document.body.dispatchEvent(new Event(type, { bubbles: true }))
+  expect(harness.said).toEqual([])
+  expect(play).not.toHaveBeenCalled()
+})
 
 it('speaks with the first ready provider when nothing is chosen and the browser has no system voices', async () => {
   const { say } = await speakWith(new FakeSynth(), null)
