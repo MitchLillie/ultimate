@@ -575,7 +575,7 @@ export default function lineageExtension(host: ExtensionHost) {
               !index.length
                 ? indexText
                 : !found
-                  ? `Memory search is unavailable (it needs the classify extension and TYPESAFE_API_KEY); the index instead:\n${indexText}`
+                  ? `Memory search is unavailable (it needs classify and OpenRouter or TypeSafe access); the index instead:\n${indexText}`
                   : found.length
                     ? inFull(found)
                     : 'No memory is about this.',

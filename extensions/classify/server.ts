@@ -15,22 +15,31 @@ import { ClassifyApi } from './api.ts'
 import type { ClassifyAnswer, ClassifyService } from './api.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
-export const secrets = [
-  {
-    name: 'TYPESAFE_API_KEY',
-    description: 'TypeSafe API key for Jev typed judgments',
-    url: 'https://console.typesafe.ai/keys',
-    provider: 'typesafe',
-  },
-]
-
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const providerId = 'typesafe'
-const modelId = 'jev-1.14.0'
+const directModelId = 'jev-1.14.0'
 const inputCost = 0.042
+const openRouter = {
+  provider: 'openrouter',
+  name: 'OpenRouter',
+  ids: ['typesafe/jev-1.16', 'typesafe/jev-1.14'],
+}
+const typeSafe = { provider: 'typesafe', name: 'TypeSafe', ids: [directModelId] }
+
+function jevProvider(model: unknown) {
+  if (!record(model)) return undefined
+  if (model.provider === typeSafe.provider) return typeSafe
+  if (
+    model.provider === openRouter.provider &&
+    typeof model.id === 'string' &&
+    /^~?typesafe\/jev-/.test(model.id)
+  )
+    return openRouter
+  return undefined
+}
+
 const classifyToolName = 'pi.codemode.models.classify'
 
 type Pause = { keyId: string; status: number; until: number }
@@ -67,40 +76,20 @@ const rejected: Record<number, string> = {
   403: 'API key not allowed',
 }
 
-export default function classify(host: ExtensionHost) {
-  let billingOrAuthPause: Pause | undefined
-  host.onOpen(async () => {
-    billingOrAuthPause ??= (
-      await host.harness().snapshot(PauseDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
-    )?.pause
-  })
-  const pausedError = (key: string | undefined) =>
-    billingOrAuthPause &&
-    key !== undefined &&
-    billingOrAuthPause.keyId === keyId(key) &&
-    Date.now() < billingOrAuthPause.until
-      ? `TypeSafe ${billingOrAuthPause.status}: ${rejected[billingOrAuthPause.status]}`
-      : undefined
-  const pause = async (key: string, status: number) => {
-    const reason = rejected[status]
-    if (!reason || pausedError(key)) return
-    const paused = { keyId: keyId(key), status, until: Date.now() + cooldownMs }
-    billingOrAuthPause = paused
-    await host.harness().commit(async (tx) => {
-      ;(await tx.doc(PauseDoc, ROOT_CONVERSATION_ID)).pause = paused
-    }, BACKGROUND_CONTEXT)
-    host.notice(`TypeSafe: ${reason}; classification paused for ${cooldownMs / 60_000} minutes`)
-  }
-
+function installDirectProvider(host: ExtensionHost) {
   // Pi upstream: @earendil-works/pi-coding-agent@1.10.0 src/core/model-runtime.ts — native provider registration replaces Pi's remote catalog overlay. Drop when Pi exposes that overlay to native registrations.
   const builtIn = typesafeProvider()
-  const classifyWithPi = builtIn.classify?.bind(builtIn)
   const auth = builtIn.auth.apiKey
   const models = builtIn.getAllModels?.() ?? []
   const latest = models.find((model) => model.type === 'classifier' && model.id === 'jev-latest')
-  if (!auth || !classifyWithPi || !latest)
+  if (!auth || !builtIn.classify || !latest)
     throw new Error('Pi’s built-in TypeSafe provider changed')
-  const pinned = { ...latest, id: modelId, cost: { ...latest.cost, input: inputCost } }
+  const pinned = {
+    ...latest,
+    id: directModelId,
+    name: 'Jev 1.14.0',
+    cost: { ...latest.cost, input: inputCost },
+  }
   const provider: typeof builtIn = {
     ...builtIn,
     getAllModels: () => [...models, pinned],
@@ -116,62 +105,88 @@ export default function classify(host: ExtensionHost) {
         },
       },
     },
-    classify(model, context, options) {
-      const key = options?.apiKey
-      const requestFetch = options?.fetch ?? globalThis.fetch
-      return classifyWithPi(model, context, {
-        ...options,
-        async fetch(input, init) {
-          const blocked = pausedError(key)
-          if (blocked) throw new Error(blocked)
-          const response = await requestFetch(input, init)
-          if (response.ok) return response
-          const reason = rejected[response.status]
-          if (reason && key) await pause(key, response.status)
-          return Response.json(
-            { error: `TypeSafe ${response.status}: ${reason ?? 'request failed'}` },
-            { status: response.status, headers: retryHeaders(response.headers) },
-          )
-        },
-      })
-    },
   }
   host.modelRuntime.registerNativeProvider(provider)
   host.onClose(async () => {
-    if (host.modelRuntime.getRegisteredNativeProvider(providerId) === provider)
-      host.modelRuntime.unregisterProvider(providerId)
+    if (host.modelRuntime.getRegisteredNativeProvider(provider.id) === provider)
+      host.modelRuntime.unregisterProvider(provider.id)
   })
+}
 
-  const keyOf = async (signal: AbortSignal) =>
-    (await host.modelRuntime.getAuth(providerId, { signal }))?.auth.apiKey
+export default function classify(host: ExtensionHost) {
+  let billingOrAuthPause: Pause | undefined
+  host.onOpen(async () => {
+    billingOrAuthPause ??= (
+      await host.harness().snapshot(PauseDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+    )?.pause
+  })
+  const pausedError = (name: string, key: string | undefined) =>
+    billingOrAuthPause &&
+    key !== undefined &&
+    billingOrAuthPause.keyId === keyId(key) &&
+    Date.now() < billingOrAuthPause.until
+      ? `${name} ${billingOrAuthPause.status}: ${rejected[billingOrAuthPause.status]}`
+      : undefined
+  const pause = async (name: string, key: string, status: number) => {
+    const reason = rejected[status]
+    if (!reason || pausedError(name, key)) return
+    const paused = { keyId: keyId(key), status, until: Date.now() + cooldownMs }
+    billingOrAuthPause = paused
+    await host.harness().commit(async (tx) => {
+      ;(await tx.doc(PauseDoc, ROOT_CONVERSATION_ID)).pause = paused
+    }, BACKGROUND_CONTEXT)
+    host.notice(`${name}: ${reason}; classification paused for ${cooldownMs / 60_000} minutes`)
+  }
+
+  installDirectProvider(host)
+
+  const resolve = async (signal?: AbortSignal) => {
+    for (const { provider, name, ids } of [openRouter, typeSafe]) {
+      const model = ids
+        .map((id) => host.modelRuntime.getModelOfType('classifier', provider, id))
+        .find((entry) => entry !== undefined)
+      if (!model) continue
+      const key = (await host.modelRuntime.getAuth(model, { signal }))?.auth.apiKey
+      if (key) return { model, key, name }
+    }
+    return undefined
+  }
   const service: ClassifyService = {
     async paused(signal) {
-      return billingOrAuthPause !== undefined && pausedError(await keyOf(signal)) !== undefined
+      if (!billingOrAuthPause) return false
+      const route = await resolve(signal)
+      return !!route && pausedError(route.name, route.key) !== undefined
     },
     async ask(request, signal) {
-      const key = await keyOf(signal)
-      if (!key) {
+      const route = await resolve(signal)
+      if (!route) {
         throw new Error(
-          'Missing TYPESAFE_API_KEY. Enable secrets and add TYPESAFE_API_KEY in the Secrets panel (⌘K → Secrets).',
+          'Sign in to OpenRouter for Jev or add TYPESAFE_API_KEY in the Secrets panel (⌘K → Secrets).',
         )
       }
-      const blocked = pausedError(key)
+      const { model, key, name } = route
+      const blocked = pausedError(name, key)
       if (blocked) throw new Error(blocked)
-      const base =
-        host.modelRuntime.getProvider(providerId)?.baseUrl ?? 'https://api.typesafe.ai/v1'
-      const response = await fetch(`${base.replace(/\/+$/, '')}/systemone`, {
+      const response = await fetch(`${model.baseUrl.replace(/\/+$/, '')}/systemone`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ model: modelId, ...request }),
+        body: JSON.stringify({
+          model: model.id,
+          state: request.state,
+          questions: request.questions,
+        }),
         signal,
       })
       if (!response.ok) {
-        const error = `TypeSafe ${response.status}: ${(await response.text()).slice(0, 1000)}`
-        await pause(key, response.status)
-        throw new Error(error)
+        await pause(name, key, response.status)
+        const reason =
+          model.provider === 'openrouter'
+            ? (rejected[response.status] ?? 'request failed')
+            : (await response.text()).slice(0, 1000)
+        throw new Error(`${name} ${response.status}: ${reason}`)
       }
       const body: unknown = await response.json()
       if (
@@ -182,13 +197,13 @@ export default function classify(host: ExtensionHost) {
         typeof body.usage.input_tokens !== 'number'
       ) {
         throw new Error(
-          'Malformed TypeSafe response: expected model, answers and usage.input_tokens',
+          `Malformed ${name} response: expected model, answers and usage.input_tokens`,
         )
       }
       for (const [id, question] of Object.entries(request.questions)) {
         const answer = body.answers[id]
         if (!record(answer) || answer.type !== question.type) {
-          throw new Error(`Malformed TypeSafe response: expected ${question.type} answer for ${id}`)
+          throw new Error(`Malformed ${name} response: expected ${question.type} answer for ${id}`)
         }
       }
       return {
@@ -199,25 +214,66 @@ export default function classify(host: ExtensionHost) {
     },
   }
   host.implement(ClassifyApi, service)
+
+  const guardedFetch =
+    (name: string, requestFetch: typeof fetch): typeof fetch =>
+    async (input, init) => {
+      const key = new Headers(init?.headers).get('Authorization')?.replace(/^Bearer /, '')
+      const blocked = pausedError(name, key)
+      if (blocked) throw new Error(blocked)
+      const response = await requestFetch(input, init)
+      if (response.ok) return response
+      const reason = rejected[response.status]
+      if (reason && key) await pause(name, key, response.status)
+      return Response.json(
+        { error: `${name} ${response.status}: ${reason ?? 'request failed'}` },
+        { status: response.status, headers: retryHeaders(response.headers) },
+      )
+    }
+
   return defineExtension({
     name: 'classify',
     sections: [
       section('classify', async ({ agent }) => {
         if (!agent.tools.some((tool) => tool.name === 'codemode')) return undefined
-        if (!(await host.modelRuntime.getAuth(providerId)))
-          return "Jev isn't set up: ask the user to add `TYPESAFE_API_KEY` in [Secrets](#open-secrets.panel)."
-        return `For many small judgments, call \`models.classify({provider: 'typesafe', id: '${modelId}'}, {state, questions})\` per item and branch on the answers. Run up to 4 at once and 1000 per script; for more than 60 s, set \`// @options: {"timeout_ms": 600000}\` on the first line.`
+        const route = await resolve()
+        if (!route)
+          return "Jev isn't set up: sign in to OpenRouter or add `TYPESAFE_API_KEY` in [Secrets](#open-secrets.panel)."
+        return `For many small judgments, call \`models.classify({provider: '${route.model.provider}', id: '${route.model.id}'}, {state, questions})\` per item and branch on the answers. Run up to 4 at once and 1000 per script; for more than 60 s, set \`// @options: {"timeout_ms": 600000}\` on the first line.`
       }),
+    ],
+    wraps: [
+      {
+        kind: 'tool',
+        tool: classifyToolName,
+        wrap: (tool) => ({
+          ...tool,
+          execute(args, api, context) {
+            const models: typeof api.models = {
+              ...api.models,
+              classify(model, input, options) {
+                const route = jevProvider(model)
+                if (!route) return api.models.classify(model, input, options)
+                return api.models.classify(model, input, {
+                  ...options,
+                  fetch: guardedFetch(route.name, options?.fetch ?? globalThis.fetch),
+                })
+              },
+            }
+            return tool.execute(args, { ...api, models }, context)
+          },
+        }),
+      },
     ],
     hooks: [
       hook(ToolTask, {
         async beforeTool(call, api, context) {
           if (call.name !== classifyToolName || !billingOrAuthPause) return undefined
-          if (!record(call.arguments.model) || call.arguments.model.provider !== providerId)
-            return undefined
-          const key = (await api.models.getAuth(providerId, { signal: context.abortSignal }))?.auth
-            .apiKey
-          const block = pausedError(key)
+          const route = jevProvider(call.arguments.model)
+          if (!route) return undefined
+          const key = (await api.models.getAuth(route.provider, { signal: context.abortSignal }))
+            ?.auth.apiKey
+          const block = pausedError(route.name, key)
           return block ? { block } : undefined
         },
       }),

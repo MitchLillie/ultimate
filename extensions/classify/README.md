@@ -1,22 +1,26 @@
-Lets scripts and other extensions ask TypeSafe's Jev model quick, inexpensive questions (needs a TypeSafe key). Classify is off by default (enable it with `secrets`); add `TYPESAFE_API_KEY` in the Secrets panel (⌘K → Secrets). Get a key at https://console.typesafe.ai/keys.
+Lets scripts and other extensions ask TypeSafe's Jev model quick, inexpensive questions using your existing OpenRouter login or a direct TypeSafe key.
 
-The service pins `jev-1.14.0`; aliases move and confidence thresholds are tuned per version. Input costs approximately $0.042 per million tokens; output is free. State and questions are sent to https://api.typesafe.ai/v1/systemone (or the configured endpoint below): **transcript excerpts sent for classification leave the machine**.
+Classify is off by default. Enable `classify` and sign in to OpenRouter; no separate secret or `secrets` extension is needed. **State and questions, including any transcript excerpts, leave the machine.**
 
 ## Endpoint and key
 
-Pi's `typesafe` provider configures both, through `~/.pi/agent/models.json` like any other provider. Its `baseUrl` replaces `https://api.typesafe.ai/v1` (requests go to `<baseUrl>/systemone`), and its key (models.json `apiKey`, with `$ENV` references resolved, `auth.json` or the `TYPESAFE_API_KEY` environment variable) wins over the stored secret. Changes to the stored secret take effect on the next request. Once Pi has a key, the setup check no longer reports `TYPESAFE_API_KEY` missing. To go through a proxy:
+Classify uses Pi's `openrouter` provider first. It selects `typesafe/jev-1.16` ($0.021 per million input tokens) when listed in the classifier catalog, otherwise `typesafe/jev-1.14` ($0.042) in the bundled catalog. Output is free. The service and prompt use the same pin, not a moving alias; confidence thresholds can vary by version. Requests go to `https://openrouter.ai/api/v1/systemone` by default.
+
+If neither pin is listed or OpenRouter has no key, Classify uses Pi's `typesafe` provider with `jev-1.14.0` ($0.042 per million input tokens) at `https://api.typesafe.ai/v1/systemone`. It never switches providers after a request fails. For direct access, use a [TypeSafe key](https://console.typesafe.ai/keys) in Pi or set `TYPESAFE_API_KEY` in the environment or the Secrets panel (⌘K → Secrets). The stored secret is optional, checked on every request when Pi has no direct key.
+
+Pi resolves provider credentials, including `auth.json` and `models.json` keys. To use a proxy, set the provider's `baseUrl` in `~/.pi/agent/models.json`; requests go to `<baseUrl>/systemone`. For example:
 
 ```json
 {
   "providers": {
-    "typesafe": { "baseUrl": "https://proxy.example.com/typesafe/v1", "apiKey": "$MY_PROXY_KEY" }
+    "openrouter": { "baseUrl": "https://proxy.example.com/router/v1", "apiKey": "$MY_PROXY_KEY" }
   }
 }
 ```
 
 ## Scripts
 
-Call `models.classify({ provider: 'typesafe', id: 'jev-1.14.0' }, { state, questions })` in codemode and branch on the answer's choice or probabilities. The `classify` prompt section, shown to agents with codemode, says so; while no TypeSafe key is set it says instead that Jev isn't set up and to ask the user for `TYPESAFE_API_KEY`. Pi runs up to four model calls at once. Codemode caps a script at 1,000 `models.*` calls, whatever the provider and including after a restart, and ends its result with a usage line (completed calls, input tokens, estimated cost). For runs longer than 60 seconds, set `// @options: {"timeout_ms": 600000}` on the first line; see `extensions/codemode/README.md`.
+Use the provider and pin in the `classify` prompt section, for example `models.classify({ provider: 'openrouter', id: 'typesafe/jev-1.16' }, { state, questions })` in codemode, and branch on the answer's choice or probabilities. Pi runs up to four model calls at once. Codemode caps a script at 1,000 `models.*` calls, whatever the provider and including after a restart, and ends its result with a usage line (completed calls, input tokens, estimated cost). For runs longer than 60 seconds, set `// @options: {"timeout_ms": 600000}` on the first line; see `extensions/codemode/README.md`.
 
 A 401 (rejected key), 402 (out of credits) or 403 (forbidden) pauses both script and service calls for that key for 15 minutes. The pause survives a restart: the root conversation's `classify.pause` document keeps `{ keyId, status, until }`, where `keyId` is the first 16 hex characters of the key's SHA-256, never the key or the response body; the paused error is rebuilt from the status. Calls during the pause fail without sending a request; `paused(signal)` tells an advisory caller (recall) to skip its call instead of recording a failed one. Changing the key lets requests proceed immediately.
 

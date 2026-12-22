@@ -1,4 +1,4 @@
-Recall brings a project memory back to @ultimate when a message calls for it, deep in a long context where the memory index from its start has faded. It needs `classify` (and so `TYPESAFE_API_KEY`); without it recall does nothing. The message text and every memory's one-line summary are sent to TypeSafe (see [classify](../classify/README.md)).
+Recall brings a project memory back to @ultimate when a message calls for it, deep in a long context where the memory index from its start has faded. It needs [classify](../classify/README.md) and uses your existing OpenRouter login or a direct TypeSafe key; without classify, recall does nothing. The message text and every memory's one-line summary are sent to Jev through the selected provider.
 
 ## When it runs
 
@@ -14,7 +14,7 @@ While a message is checked, a band of light runs around its bubble's border (`us
 
 ## Memory search
 
-Recall also provides `lineage.memory-search`, which the `memory` tool's `query` uses: one classify `choice` over the root's memories with its own question (a coding agent searching its memory with a topic or situation), returning up to five memories at probability ≥ 0.15. The query text and every memory's one-line summary go to TypeSafe. Against 45 hand-written queries over 27 live memories it scored precision 0.97–1.00; recall was 0.97 on topic queries and 0.69 on situation queries, with no false picks on queries no memory covers. Recall's own question reached only 0.25 recall on situation queries. Broad queries spread probability across options and come back partial, so the tool asks for one topic per query.
+Recall also provides `lineage.memory-search`, which the `memory` tool's `query` uses: one classify `choice` over the root's memories with its own question (a coding agent searching its memory with a topic or situation), returning up to five memories at probability ≥ 0.15. The query text and every memory's one-line summary go to Jev through the same provider. Against 45 hand-written queries over 27 live memories it scored precision 0.97–1.00; recall was 0.97 on topic queries and 0.69 on situation queries, with no false picks on queries no memory covers. Recall's own question reached only 0.25 recall on situation queries. Broad queries spread probability across options and come back partial, so the tool asks for one topic per query.
 
 ## Tuning
 

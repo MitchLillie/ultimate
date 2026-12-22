@@ -31,7 +31,7 @@ export type ClassifyResult = {
 }
 
 export type ClassifyService = {
-  /** Answer `questions` about `state` in one request; throws without `TYPESAFE_API_KEY` or on a malformed response. */
+  /** Answer `questions` about `state` in one request; throws without OpenRouter or TypeSafe auth or on a malformed response. */
   ask(
     request: { state: JsonValue; questions: Record<string, ClassifyQuestion> },
     signal: AbortSignal,
@@ -40,5 +40,5 @@ export type ClassifyService = {
   paused(signal: AbortSignal): Promise<boolean>
 }
 
-/** Typed judgments over JSON state; `want` it, since classify is optional and needs a TypeSafe key. */
+/** Typed judgments over JSON state; `want` it, since classify is optional. */
 export const ClassifyApi = defineApi<ClassifyService>()('classify')

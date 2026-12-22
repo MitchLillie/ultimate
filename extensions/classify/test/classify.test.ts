@@ -50,11 +50,13 @@ async function fixture(
   const opened = harness ?? (() => own!)
   if (key) await writeSecret(root, 'TYPESAFE_API_KEY', 'test-sentinel')
   vi.stubEnv('TYPESAFE_API_KEY', undefined)
+  vi.stubEnv('OPENROUTER_API_KEY', undefined)
   const modelsPath = join(root, 'models.json')
   if (models) await writeFile(modelsPath, JSON.stringify(models))
   const modelRuntime = await ModelRuntime.create({
     modelsPath: models ? modelsPath : null,
     authPath: join(root, 'auth.json'),
+    modelsStorePath: join(root, 'models-store.json'),
   })
   const implemented = new Map<string, unknown>()
   const implement = (api: { name: string }, service: unknown) => implemented.set(api.name, service)
@@ -126,10 +128,10 @@ const scriptCall = `models.classify({provider: 'typesafe', id: 'jev-1.14.0'}, {
   questions: {phase: {type: 'choice', instructions: 'Which phase?', criteria: {verifying: 'Running tests', editing: 'Making changes'}}}
 })`
 
-async function codemodeFixture() {
+async function codemodeFixture(key = true) {
   const registry = createRegistry()
   let harness: Harness
-  const f = await fixture(true, undefined, () => harness)
+  const f = await fixture(key, undefined, () => harness)
   const faux = fauxProvider()
   f.modelRuntime.registerNativeProvider(faux.provider)
   const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() })
@@ -160,6 +162,7 @@ async function codemodeFixture() {
   harness.resume()
   return {
     ...f,
+    conversation: root,
     nestedResults,
     run: async (code: string) => {
       faux.setResponses([
@@ -215,6 +218,120 @@ it('blocks call 1001 of a codemode script', async () => {
   expect(result).toContain('models: at most 1000 classify/generateImages calls per script')
   expect(result).toContain('models: 1000 calls, 123k input tokens, ≈$0.00517')
   expect(fetch).toHaveBeenCalledTimes(1000)
+})
+
+it('uses an existing OpenRouter login without a TypeSafe secret, including in the prompt', async () => {
+  const { service, modelRuntime, extension, conversation } = await codemodeFixture(false)
+  await modelRuntime.setRuntimeApiKey('openrouter', 'router-sentinel')
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(Response.json({ ...body, model: 'typesafe/jev-1.14-20261014' }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  expect(await service.ask(request, signal)).toEqual({
+    model: 'typesafe/jev-1.14-20261014',
+    answers,
+    usage: { inputTokens: 123 },
+  })
+  expect(fetch).toHaveBeenCalledWith('https://openrouter.ai/api/v1/systemone', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer router-sentinel', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'typesafe/jev-1.14', ...request }),
+    signal,
+  })
+  const section = extension.sections![0]
+  const prompt = await section.render(
+    { conversationId: conversation.id, agent: await conversation.agent(context) } as Parameters<
+      typeof section.render
+    >[0],
+    context,
+  )
+  expect(prompt).toContain("provider: 'openrouter', id: 'typesafe/jev-1.14'")
+  expect(prompt).not.toContain('TYPESAFE_API_KEY')
+  expect(await import('../server.ts')).not.toHaveProperty('secrets')
+})
+
+it('prefers the catalog’s Jev 1.16 and its endpoint over direct TypeSafe', async () => {
+  const { service, modelRuntime } = await fixture()
+  modelRuntime.registerProvider('openrouter', {
+    baseUrl: 'https://proxy.example.com/router/v1/',
+    apiKey: 'proxy-sentinel',
+    models: [
+      {
+        type: 'classifier',
+        api: 'typesafe-system-one',
+        id: 'typesafe/jev-1.16',
+        name: 'Jev 1.16',
+        input: ['text'],
+        contextWindow: 262144,
+        cost: { input: 0.021, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  })
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(Response.json({ ...body, model: 'typesafe/jev-1.16' }))
+  vi.stubGlobal('fetch', fetch)
+  await service.ask(request, new AbortController().signal)
+  expect(fetch.mock.calls[0][0]).toBe('https://proxy.example.com/router/v1/systemone')
+  expect(fetch.mock.calls[0][1]).toMatchObject({
+    headers: { Authorization: 'Bearer proxy-sentinel' },
+    body: JSON.stringify({ model: 'typesafe/jev-1.16', ...request }),
+  })
+})
+
+it('shares an OpenRouter script pause with recall without echoing upstream errors or switching providers', async () => {
+  const { service, modelRuntime, run, nestedResults } = await codemodeFixture()
+  await modelRuntime.setRuntimeApiKey('openrouter', 'router-sentinel')
+  const call = scriptCall.replace(
+    "'typesafe', id: 'jev-1.14.0'",
+    "'openrouter', id: 'typesafe/jev-1.14'",
+  )
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response('echo-sentinel', { status: 402 }))
+    .mockImplementation(async () => Response.json(body))
+  vi.stubGlobal('fetch', fetch)
+  const output = await run(`text((await ${call}).errorMessage); await ${call};`)
+  expect(output).toContain('Tool call blocked: OpenRouter 402: out of credits')
+  expect(JSON.stringify([output, nestedResults])).not.toContain('echo-sentinel')
+  const signal = new AbortController().signal
+  expect(await service.paused(signal)).toBe(true)
+  await expect(service.ask(request, signal)).rejects.toThrow('OpenRouter 402: out of credits')
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await modelRuntime.setRuntimeApiKey('openrouter', 'new-sentinel')
+  expect(await service.paused(signal)).toBe(false)
+  expect(await run(`text((await ${call}).answers.phase.choice)`)).toContain('verifying')
+})
+
+it.each([
+  [401, 'API key rejected'],
+  [403, 'API key not allowed'],
+] as const)('maps OpenRouter %i to a keyed pause', async (status, reason) => {
+  const { service, modelRuntime } = await fixture(false)
+  await modelRuntime.setRuntimeApiKey('openrouter', 'router-sentinel')
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(new Response('echo-sentinel', { status }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  await expect(service.ask(request, signal)).rejects.toThrow(`OpenRouter ${status}: ${reason}`)
+  expect(await service.paused(signal)).toBe(true)
+})
+
+it('rejects malformed OpenRouter usage and mismatched answer types', async () => {
+  const { service, modelRuntime } = await fixture(false)
+  await modelRuntime.setRuntimeApiKey('openrouter', 'router-sentinel')
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ...body, usage: {} }))
+    .mockResolvedValueOnce(Response.json({ ...body, answers: { phase: answers.passed } }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  await expect(service.ask(request, signal)).rejects.toThrow(
+    'Malformed OpenRouter response: expected model, answers and usage.input_tokens',
+  )
+  await expect(service.ask(request, signal)).rejects.toThrow('expected choice answer for phase')
 })
 
 it('sends the pinned model, JSON questions, stored key and abort signal; parses all answer types', async () => {
@@ -279,7 +396,7 @@ it('names the missing key and Secrets panel without sending a request', async ()
   const fetch = vi.fn<typeof globalThis.fetch>()
   vi.stubGlobal('fetch', fetch)
   await expect(service.ask(request, new AbortController().signal)).rejects.toThrow(
-    /TYPESAFE_API_KEY.*Secrets panel/,
+    /OpenRouter.*TYPESAFE_API_KEY.*Secrets panel/,
   )
   expect(fetch).not.toHaveBeenCalled()
 })
