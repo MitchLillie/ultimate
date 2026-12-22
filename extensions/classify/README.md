@@ -4,7 +4,7 @@ Classify is off by default. Enable `classify` and sign in to OpenRouter; no sepa
 
 ## Endpoint and key
 
-Classify uses Pi's `openrouter` provider first. It selects `typesafe/jev-1.16` ($0.021 per million input tokens) when listed in the classifier catalog, otherwise `typesafe/jev-1.14` ($0.042) in the bundled catalog. Output is free. The service and prompt use the same pin, not a moving alias; confidence thresholds can vary by version. Requests go to `https://openrouter.ai/api/v1/systemone` by default.
+Classify uses Pi's `openrouter` provider first. It selects `typesafe/jev-1.16` ($0.021 per million input tokens) when listed in the classifier catalog, otherwise `typesafe/jev-1.14` ($0.042); Pi 1.11's bundled catalog lists both. Output is free. The service and prompt use the same pin, not a moving alias; confidence thresholds can vary by version. Requests go to `https://openrouter.ai/api/v1/systemone` by default.
 
 If neither pin is listed or OpenRouter has no key, Classify uses Pi's `typesafe` provider with `jev-1.14.0` ($0.042 per million input tokens) at `https://api.typesafe.ai/v1/systemone`. It never switches providers after a request fails. For direct access, use a [TypeSafe key](https://console.typesafe.ai/keys) in Pi or set `TYPESAFE_API_KEY` in the environment or the Secrets panel (⌘K → Secrets). The stored secret is optional, checked on every request when Pi has no direct key.
 

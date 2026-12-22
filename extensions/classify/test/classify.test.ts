@@ -225,18 +225,18 @@ it('uses an existing OpenRouter login without a TypeSafe secret, including in th
   await modelRuntime.setRuntimeApiKey('openrouter', 'router-sentinel')
   const fetch = vi
     .fn<typeof globalThis.fetch>()
-    .mockResolvedValue(Response.json({ ...body, model: 'typesafe/jev-1.14-20261014' }))
+    .mockResolvedValue(Response.json({ ...body, model: 'typesafe/jev-1.16-20261014' }))
   vi.stubGlobal('fetch', fetch)
   const signal = new AbortController().signal
   expect(await service.ask(request, signal)).toEqual({
-    model: 'typesafe/jev-1.14-20261014',
+    model: 'typesafe/jev-1.16-20261014',
     answers,
     usage: { inputTokens: 123 },
   })
   expect(fetch).toHaveBeenCalledWith('https://openrouter.ai/api/v1/systemone', {
     method: 'POST',
     headers: { Authorization: 'Bearer router-sentinel', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'typesafe/jev-1.14', ...request }),
+    body: JSON.stringify({ model: 'typesafe/jev-1.16', ...request }),
     signal,
   })
   const section = extension.sections![0]
@@ -246,7 +246,7 @@ it('uses an existing OpenRouter login without a TypeSafe secret, including in th
     >[0],
     context,
   )
-  expect(prompt).toContain("provider: 'openrouter', id: 'typesafe/jev-1.14'")
+  expect(prompt).toContain("provider: 'openrouter', id: 'typesafe/jev-1.16'")
   expect(prompt).not.toContain('TYPESAFE_API_KEY')
   expect(await import('../server.ts')).not.toHaveProperty('secrets')
 })
