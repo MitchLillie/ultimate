@@ -32,6 +32,7 @@ Import `ClassifyApi` from `api.ts`, then call `host.want(ClassifyApi)` at call t
 
 - `choice`: JSON `instructions` and a `criteria` map of option → JSON description (or null). Answers contain `choice`, `confidence` and `probabilities`.
 - `noul`: JSON `instructions` and optional `criteria` with `true` / `false` descriptions. Answers contain `noul`, a probability from 0 to 1.
+  `noul` is only this service's name: in codemode, `models.classify` takes `type: 'bool'` and answers with `probability`.
 - `score`: JSON `instructions` and an ordered array of JSON level descriptions in `criteria`. Answers contain `score`, `confidence`, `probabilities` and `legend`.
 
 The result is `{ model, answers, usage: { inputTokens } }`; each answer is discriminated by `type`. The exported types are `ClassifyQuestion`, `ClassifyAnswer`, `ClassifyResult` and `ClassifyService`.

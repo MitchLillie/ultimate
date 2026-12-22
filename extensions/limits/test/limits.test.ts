@@ -101,6 +101,8 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
   const models = createModels()
   const faux = fauxProvider({ provider: 'claude-code' })
   models.setProvider(faux.provider)
+  const codexFaux = fauxProvider({ provider: 'openai-codex' })
+  models.setProvider(codexFaux.provider)
   storage.close = async () => {}
   const registry = createRegistry()
   let harness!: Harness
@@ -125,7 +127,7 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
       context,
     )
   for (const opener of openers) await opener()
-  return { harness, faux, storage }
+  return { harness, faux, codexFaux, storage }
 }
 
 it('a failed Codex request is not repeated by a reopen within 10 minutes', async () => {
@@ -166,4 +168,47 @@ it("a Claude Code answer in any conversation updates conversation 1's reading", 
     49, 100,
   ])
   expect(await harness.snapshot(docs[0], child.id, context)).toBeUndefined()
+})
+
+it('a Codex usage-limit error asks for a new reading within 10 minutes, once', async () => {
+  const usage = {
+    rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18000 } },
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(usage))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const askedAt = Date.now() - 2 * 60_000
+    const stale = { at: askedAt, windows: [{ name: 'five_hour', used: 47 }] }
+    const { harness, codexFaux } = await launch(undefined, true, {
+      readings: { 'openai-codex': stale },
+      codexAskedAt: askedAt,
+    })
+    const child = await harness.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: { provider: 'openai-codex', modelId: 'faux-1' } },
+      },
+      context,
+    )
+    const read = () => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+    const answer = async (message: AssistantMessage) => {
+      codexFaux.setResponses([message])
+      await (await child.submit({ type: 'input', content: 'hi' }, context)).wait(context)
+    }
+    await answer(fauxAssistantMessage('ok'))
+    expect(fetch).not.toHaveBeenCalled()
+    const limited = fauxAssistantMessage('', {
+      stopReason: 'error',
+      errorMessage: 'Codex error: The usage limit has been reached',
+    })
+    await answer(limited)
+    await until(async () => (await read())?.readings['openai-codex'].windows[0].used === 100)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((await read())!.codexAskedAt).toBeGreaterThan(askedAt)
+    await answer(limited)
+    await answer(fauxAssistantMessage('ok'))
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
