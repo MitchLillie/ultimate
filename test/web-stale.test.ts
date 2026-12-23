@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,6 +70,9 @@ test('a page load after a source change gets the last bundle this process built 
     releases[0]()
     expect(await first).toContain('build 1')
 
+    const built = JSON.parse(await readFile(join(root, 'state/web/manifest.json'), 'utf8'))
+    await until(() => Date.now() > built.at + 2)
+    await writeFile(source, 'changed')
     await change!(source)
     const second = await page(web)
     expect(second).toContain('build 1')

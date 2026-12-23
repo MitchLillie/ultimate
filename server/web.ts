@@ -13,6 +13,7 @@ import { discoverExtensions, webFacet } from '../lib/discovery.ts'
 import { discoveryRoots } from '../lib/project-paths.ts'
 import { projectSettings, useProjectSetup } from '../lib/project-setup.ts'
 import { extensionSettingsFiles } from '../lib/extension-settings.ts'
+import { acquireBuildSlot } from '../lib/build-queue.ts'
 import type { Watch } from './extensions.ts'
 import { watchRoots } from './watch-roots.ts'
 import type { WebBuildRequest, WebBuildResult } from './web-build.ts'
@@ -97,6 +98,11 @@ export async function createWeb(options: {
   ]
   const webRoot = join(ultimateRoot, 'web')
   const always = [join(ultimateRoot, 'vite.config.ts'), join(ultimateRoot, 'pnpm-lock.yaml')]
+  const buildSlotLock = join(
+    userHome,
+    '.ultimate',
+    `web-build-${createHash('sha256').update(resolve(ultimateRoot)).digest('hex').slice(0, 12)}.lock`,
+  )
   let manifest = await readFile(join(folder, 'manifest.json'), 'utf8').then(
     (text) => {
       try {
@@ -177,7 +183,31 @@ export async function createWeb(options: {
     return times.some((time) => time > at)
   }
 
-  async function buildOnce() {
+  async function buildOnce(retryingAfterFailure: boolean) {
+    const slot = await acquireBuildSlot(
+      buildSlotLock,
+      { pid: process.pid, project: projectRoot },
+      closing.signal,
+    )
+    try {
+      if (closing.signal.aborted || options.held()) {
+        stale = true
+        return
+      }
+      const outsideRecordedInputs = changedFiles.some(
+        (file) => !inputs.has(file) && !inputs.has(resolve(ultimateRoot, file)),
+      )
+      if (!retryingAfterFailure && !outsideRecordedInputs && !stale && manifest) {
+        const stillFresh = await fresh(manifest)
+        if (stillFresh && !stale) return
+      }
+      await buildSinceFresh()
+    } finally {
+      await slot.close()
+    }
+  }
+
+  async function buildSinceFresh() {
     const buildStartedEpochMs = Date.now()
     const trusted = useProjectSetup(projectRoot, userHome)
     const facets = await webFacets(ultimateRoot, projectRoot, userHome)
@@ -298,10 +328,11 @@ export async function createWeb(options: {
           changedFiles = [...pending]
           pending = new Set()
           left = []
+          const retryingAfterFailure = failed !== undefined
           failed = undefined
           options.changed()
           try {
-            await buildOnce()
+            await buildOnce(retryingAfterFailure)
           } catch (error) {
             if (!closing.signal.aborted) {
               failed = `The web UI did not build: ${String(error)}`
@@ -391,6 +422,7 @@ export async function createWeb(options: {
       if (manifest && stale) scheduleUpdate()
     },
     async rebuild() {
+      if (!stale && !failed && manifest && (await fresh(manifest))) return
       stale = true
       if (options.pages() > 0 || building) await buildUntilFreshSerially()
     },

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { identify } from './process-group.ts'
 import { pace } from './timers.shared.ts'
 import { ignoring, isMissing, isNoProcess, sqliteCode } from './errors.shared.ts'
+export class LockHeldError extends Error {}
 export function alive(pid: number) {
   try {
     process.kill(pid, 0)
@@ -98,7 +99,7 @@ export async function acquireLock(
           owner = await readOwner(path)
         }
         if (Date.now() >= deadline)
-          throw new Error(
+          throw new LockHeldError(
             path.endsWith('/ultimate.lock')
               ? `Ultimate is already running (pid ${owner?.pid ?? 'unknown'}) at http://127.0.0.1:${owner?.port ?? 'unknown'}${owner?.project ? ` for project ${owner.project}` : ''}`
               : `Ultimate core already owns this storage (pid ${owner?.pid ?? 'unknown'})`,
