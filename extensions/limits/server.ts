@@ -11,9 +11,9 @@ import type { ExtensionHost } from '../../server/extensions.ts'
 import { inProcess } from '../../lib/errors.shared.ts'
 import { every } from '../../lib/timers.shared.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
-import { claudeReading, codexReading } from './readings.ts'
+import { claudeReading, codexReading, openrouterReading } from './readings.ts'
 import { LimitsDoc } from './refs.ts'
-import type { LimitsState, Reading } from './refs.ts'
+import type { LimitsState, OpenRouterReading, Reading } from './refs.ts'
 
 const State = defineDoc<LimitsState>({
   kind: LimitsDoc.kind,
@@ -27,15 +27,20 @@ const State = defineDoc<LimitsState>({
 export const docs = [State]
 
 export const CODEX = 'openai-codex'
+const OPENROUTER = 'openrouter'
 const CLAUDE = 'claude-code'
-const CODEX_EVERY = 10 * 60_000
+const REFRESH_EVERY = 10 * 60_000
 const CODEX_LIMITED_EVERY = 60_000
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/key'
 
 type Host = Pick<ExtensionHost, 'harness' | 'modelRuntime' | 'onOpen'>
 
-const codexDue = (state: LimitsState | undefined, now: number, interval = CODEX_EVERY) =>
+const codexDue = (state: LimitsState | undefined, now: number, interval = REFRESH_EVERY) =>
   (state?.codexAskedAt ?? 0) + interval <= now
+
+const openrouterDue = (state: LimitsState | undefined, now: number, interval = REFRESH_EVERY) =>
+  (state?.openrouterAskedAt ?? 0) + interval <= now
 
 const usageLimitError = (message: AssistantMessage) =>
   message.stopReason === 'error' && /usage.?limit/i.test(message.errorMessage ?? '')
@@ -78,6 +83,32 @@ export async function fetchCodex(
   }
 }
 
+export async function fetchOpenRouter(
+  login: () => Promise<string | undefined>,
+  now: number,
+  request: typeof fetch = fetch,
+): Promise<OpenRouterReading | string> {
+  let token: string | undefined
+  try {
+    token = await login()
+  } catch (error) {
+    console.error('limits: OpenRouter login unavailable:', (error as Error).name)
+    return 'login unavailable'
+  }
+  try {
+    if (!token) return 'not logged in'
+    const response = await request(OPENROUTER_URL, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) return `HTTP ${response.status}`
+    return openrouterReading(await response.json(), now) ?? 'unexpected response'
+  } catch (error) {
+    console.error('limits: OpenRouter usage request failed:', (error as Error).name)
+    return 'request failed'
+  }
+}
+
 export function apply(doc: LimitsState, provider: string, result: Reading | string, now: number) {
   const before = doc.readings[provider]
   const reading =
@@ -89,8 +120,21 @@ export function apply(doc: LimitsState, provider: string, result: Reading | stri
   doc.readings = { ...doc.readings, [provider]: reading }
 }
 
+export function applyOpenRouter(doc: LimitsState, result: OpenRouterReading | string, now: number) {
+  const before = doc.openrouter
+  doc.openrouter =
+    typeof result !== 'string'
+      ? result
+      : before?.today !== undefined
+        ? { ...before, error: result }
+        : { at: now, error: result }
+}
+
 const codexLoggedIn = (host: Host) =>
   host.modelRuntime.getProviderAuthStatus(CODEX).configured && host.modelRuntime.isUsingOAuth(CODEX)
+
+const openrouterLoggedIn = (host: Host) =>
+  host.modelRuntime.getProviderAuthStatus(OPENROUTER).configured
 
 const claudePlanLabel = (host: Host) => {
   const status = host.modelRuntime.getProviderAuthStatus(CLAUDE)
@@ -100,7 +144,7 @@ const claudePlanLabel = (host: Host) => {
 export default function limits(host: Host) {
   const commit = <T>(work: (doc: LimitsState) => T) =>
     host.harness().commit(async (tx) => work(await tx.doc(State, ROOT_CONVERSATION_ID)), context)
-  const refreshCodex = async (interval = CODEX_EVERY) => {
+  const refreshCodex = async (interval = REFRESH_EVERY) => {
     if (!codexLoggedIn(host)) return
     const now = Date.now()
     const claimed = await commit((doc) => {
@@ -115,19 +159,46 @@ export default function limits(host: Host) {
     )
     await commit((doc) => apply(doc, CODEX, result, now))
   }
+  const refreshOpenRouter = async (interval = REFRESH_EVERY) => {
+    if (!openrouterLoggedIn(host)) return
+    const now = Date.now()
+    const claimed = await commit((doc) => {
+      if (!openrouterDue(doc, now, interval)) return false
+      doc.openrouterAskedAt = now
+      return true
+    })
+    if (!claimed) return
+    const result = await fetchOpenRouter(
+      async () => (await host.modelRuntime.getAuth(OPENROUTER))?.auth.apiKey,
+      now,
+    )
+    await commit((doc) => applyOpenRouter(doc, result, now))
+  }
   const record = (why: string, work: Promise<void>) =>
     inProcess(
       why,
       work.catch((error: unknown) => console.error('limits: recording a reading failed:', error)),
     )
-  const askCodex = (interval = CODEX_EVERY) =>
+  const askCodex = (interval = REFRESH_EVERY) =>
     record(
       'a usage reading is advisory: the next Codex answer or tick asks again',
       refreshCodex(interval),
     )
+  const askOpenRouter = () =>
+    record('a usage reading is advisory: the next OpenRouter tick asks again', refreshOpenRouter())
   host.onOpen(async (opened) => {
     askCodex()
-    opened.defer(every(CODEX_EVERY, () => askCodex(), { unref: true }))
+    askOpenRouter()
+    opened.defer(
+      every(
+        REFRESH_EVERY,
+        () => {
+          askCodex()
+          askOpenRouter()
+        },
+        { unref: true },
+      ),
+    )
   })
   return defineExtension({
     name: 'limits',
@@ -135,7 +206,7 @@ export default function limits(host: Host) {
       hook(GenerationTask, {
         afterResponse(message) {
           if (message.provider === CODEX)
-            askCodex(usageLimitError(message) ? CODEX_LIMITED_EVERY : CODEX_EVERY)
+            askCodex(usageLimitError(message) ? CODEX_LIMITED_EVERY : REFRESH_EVERY)
           if (message.provider !== CLAUDE) return
           const now = Date.now()
           const reading = claudeReading(message, now, claudePlanLabel(host))

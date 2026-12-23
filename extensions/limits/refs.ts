@@ -10,8 +10,22 @@ export type Window = { name: string; used: number; resetsAt?: number; limited?: 
  */
 export type Reading = { at: number; plan?: string; windows: Window[]; error?: string }
 
-/** On conversation 1: the latest reading per provider (`claude-code`, `openai-codex`), and when Codex was last asked (ms). */
-export type LimitsState = { readings: Record<string, Reading>; codexAskedAt?: number }
+/**
+ * OpenRouter's latest reading (`at`, ms): its spend in USD for the current UTC day (`today`), known once a good reading
+ * arrived. `error` names why the last refresh failed (a fixed phrase or an HTTP status, never provider text).
+ */
+export type OpenRouterReading = { at: number; today?: number; error?: string }
 
-/** On conversation 1: the latest usage reading of each subscription. */
+/**
+ * On conversation 1: the latest reading per provider (`claude-code`, `openai-codex`), when Codex was last asked (ms),
+ * and OpenRouter's spend reading and when it was last asked (ms).
+ */
+export type LimitsState = {
+  readings: Record<string, Reading>
+  codexAskedAt?: number
+  openrouter?: OpenRouterReading
+  openrouterAskedAt?: number
+}
+
+/** On conversation 1: the latest usage reading of each subscription and OpenRouter's spend. */
 export const LimitsDoc = docRef<LimitsState>('limits.state')

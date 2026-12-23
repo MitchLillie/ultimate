@@ -1,5 +1,5 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import type { Reading, Window } from './refs.ts'
+import type { OpenRouterReading, Reading, Window } from './refs.ts'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -68,4 +68,11 @@ export function codexReading(body: unknown, at: number): Reading | undefined {
     windows,
     ...(typeof body.plan_type === 'string' ? { plan: body.plan_type } : {}),
   }
+}
+
+export function openrouterReading(body: unknown, at: number): OpenRouterReading | undefined {
+  const data = isObject(body) && isObject(body.data) ? body.data : undefined
+  const today = data ? number(data.usage_daily) : undefined
+  if (today === undefined || today < 0) return undefined
+  return { at, today }
 }

@@ -12,8 +12,8 @@ import {
 import type { Extension } from '@earendil-works/pi-durable'
 import { afterEach, expect, it, vi } from 'vitest'
 import { until } from '../../../test/helpers.ts'
-import { claudeReading, codexReading } from '../readings.ts'
-import limits, { apply, docs, fetchCodex } from '../server.ts'
+import { claudeReading, codexReading, openrouterReading } from '../readings.ts'
+import limits, { apply, applyOpenRouter, docs, fetchCodex, fetchOpenRouter } from '../server.ts'
 import { STALE, level, usage } from '../usage.shared.ts'
 import type { LimitsState } from '../refs.ts'
 
@@ -119,7 +119,57 @@ it('keeps the last Codex windows when a refresh fails, and never stores provider
   expect(logged.join('\n')).not.toContain('secret')
 })
 
-async function launch(storage = new MemoryStorage(), codex = false, seed?: LimitsState) {
+it("reads OpenRouter's spend for the current UTC day and refuses a response without it", () => {
+  expect(openrouterReading({ data: { usage_daily: 0.52, usage: 10.97 } }, now)).toEqual({
+    at: now,
+    today: 0.52,
+  })
+  expect(openrouterReading({ data: {} }, now)).toBeUndefined()
+  expect(openrouterReading({}, now)).toBeUndefined()
+  expect(openrouterReading({ data: { usage_daily: '0.52' } }, now)).toBeUndefined()
+  expect(openrouterReading({ data: { usage_daily: -1 } }, now)).toBeUndefined()
+})
+
+it('asks OpenRouter for the key usage with the login, keeps the last spend on a failure, and never stores the key', async () => {
+  const doc: LimitsState = { readings: {} }
+  const token = 'sk-or-v1-secret-key'
+  const seen: { url: string | URL | Request; authorization: string | null }[] = []
+  const ok = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url, authorization: new Headers(init?.headers).get('authorization') })
+    return Response.json({ data: { usage_daily: 0.52 } })
+  }) as typeof fetch
+  const good = await fetchOpenRouter(async () => token, now, ok)
+  expect(good).toEqual({ at: now, today: 0.52 })
+  expect(seen).toEqual([
+    { url: 'https://openrouter.ai/api/v1/key', authorization: `Bearer ${token}` },
+  ])
+  applyOpenRouter(doc, good, now)
+  const logged: string[] = []
+  const log = vi
+    .spyOn(console, 'error')
+    .mockImplementation((...args) => void logged.push(format(...args)))
+  const refused = async () => new Response('', { status: 401 })
+  applyOpenRouter(doc, await fetchOpenRouter(async () => token, now + 1, refused), now + 1)
+  expect(doc.openrouter).toEqual({ at: now, today: 0.52, error: 'HTTP 401' })
+  const quotes = (async () => {
+    throw new TypeError(`Invalid header value "Bearer ${token}"`)
+  }) as typeof fetch
+  applyOpenRouter(doc, await fetchOpenRouter(async () => token, now + 2, quotes), now + 2)
+  expect(doc.openrouter).toEqual({ at: now, today: 0.52, error: 'request failed' })
+  expect(await fetchOpenRouter(async () => undefined, now + 3, refused)).toBe('not logged in')
+  const empty = async () => Response.json({ data: {} })
+  expect(await fetchOpenRouter(async () => token, now + 4, empty)).toBe('unexpected response')
+  log.mockRestore()
+  expect(JSON.stringify(doc)).not.toContain('secret')
+  expect(logged.join('\n')).not.toContain('secret')
+})
+
+async function launch(
+  storage = new MemoryStorage(),
+  codex = false,
+  seed?: LimitsState,
+  openrouter = false,
+) {
   const models = createModels()
   const faux = fauxProvider({ provider: 'claude-code' })
   models.setProvider(faux.provider)
@@ -136,10 +186,14 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
     onOpen: (opener: (opened: AsyncDisposableStack) => Promise<void>) =>
       void openers.push(() => opener(opened)),
     modelRuntime: {
-      getProviderAuthStatus: () => ({ configured: codex }),
+      getProviderAuthStatus: (provider: string) => ({
+        configured: provider === 'openrouter' ? openrouter : codex,
+      }),
       isUsingOAuth: () => codex,
-      getAuth: async () => ({
-        auth: { apiKey: 'header.eyJ4IjoxfQ.signature' },
+      getAuth: async (provider: string) => ({
+        auth: {
+          apiKey: provider === 'openrouter' ? 'router-sentinel' : 'header.eyJ4IjoxfQ.signature',
+        },
       }),
     },
   } as unknown as Parameters<typeof limits>[0]
@@ -158,6 +212,57 @@ async function launch(storage = new MemoryStorage(), codex = false, seed?: Limit
   for (const opener of openers) await opener()
   return { harness, faux, codexFaux, storage }
 }
+
+it('refreshes OpenRouter spend every 10 minutes while the host runs, without an answer', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now })
+  let spend = 0.52
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ data: { usage_daily: spend } }),
+  )
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const { harness } = await launch(undefined, false, undefined, true)
+    const read = () => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+    await until(async () => (await read())?.openrouter?.today === 0.52)
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    spend = 0.73
+    await vi.advanceTimersByTimeAsync(60_000)
+    await until(async () => (await read())?.openrouter?.today === 0.73)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('a failed OpenRouter request is not repeated by a reopen within 10 minutes, and no key hides it', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('', { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const hourAgo = Date.now() - 3600_000
+    const old = { at: hourAgo, today: 0.52 }
+    const first = await launch(undefined, false, { readings: {}, openrouter: old }, true)
+    const read = (harness: Harness) => harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context)
+    await until(async () => !!(await read(first.harness))?.openrouter?.error)
+    expect((await read(first.harness))!.openrouter).toEqual({
+      at: hourAgo,
+      today: 0.52,
+      error: 'HTTP 503',
+    })
+    await first.harness.close(context)
+    const second = await launch(first.storage, false, undefined, true)
+    await until(async () => (await read(second.harness))?.openrouterAskedAt !== undefined)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await second.harness.close(context)
+    const third = await launch(new MemoryStorage(), false, undefined, false)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect((await read(third.harness))?.openrouter).toBeUndefined()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 it('a failed Codex request is not repeated by a reopen within 10 minutes', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('', { status: 503 }))
