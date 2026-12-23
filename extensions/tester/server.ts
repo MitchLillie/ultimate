@@ -540,7 +540,7 @@ export default function tester(
   const testTool = defineTool({
     name: 'test',
     description:
-      "Run a test command (pnpm test, vitest, node --test, …) in your working directory as a durable background run. It returns at once; the result (pass or fail, exit code, log, failing tests, the log's last lines) arrives as your next input, so keep working or end your turn. An identical request while one runs joins it, and a pass of the same files is reused without running. wait: true blocks until the run ends or a steering message arrives; the result still comes as the input. Anything other than a test command goes to bash.",
+      "Run a test command (pnpm test, vitest, node --test, …) in your working directory as a durable background run. For a nested repository inside the project, prefix it with `cd <repo> &&` (e.g. `cd <repo> && pnpm test …`). It returns at once; the result (pass or fail, exit code, log, failing tests, the log's last lines) arrives as your next input, so keep working or end your turn. An identical request while one runs joins it, and a pass of the same files is reused without running. wait: true blocks until the run ends or a steering message arrives; the result still comes as the input. Anything other than a test command goes to bash.",
     parameters: obj({
       command: str({ description: 'The test command, as you would type it in bash' }),
       wait: opt(bool({ description: 'Block until the run ends or a steering message arrives' })),
@@ -562,7 +562,7 @@ export default function tester(
             ])
       const { tree, commit, prefix } = await snapshot(cwd).catch((error: unknown) => {
         throw new Error(
-          `\`test\` keys its runs by a Git snapshot of ${cwd}, which failed (${String(error).slice(0, 300)}); outside a Git checkout with a commit, run it in bash with testReason.`,
+          `\`test\` keys its runs by a Git snapshot of ${cwd}, which failed (${String(error).slice(0, 300)}); for a nested repository inside the project, run \`cd <repo> && pnpm test …\` (or the appropriate test command); for genuinely non-Git work, run it in bash with testReason.`,
           { cause: error },
         )
       })

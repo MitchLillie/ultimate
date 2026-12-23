@@ -106,7 +106,11 @@ it('refuses a test command in bash, and runs it with testReason, logging the rea
       ],
     }),
   )
-  registry.install(tester(host))
+  const extension = tester(host)
+  expect(extension.tools?.find((tool) => tool.name === 'test')?.description).toContain(
+    'cd <repo> && pnpm test',
+  )
+  registry.install(extension)
   const harness = await Harness.open(
     new MemoryStorage(),
     { models, registry, env: () => env },

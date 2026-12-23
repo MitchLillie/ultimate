@@ -238,6 +238,12 @@ it('runs `cd <checkout> && <test>` in a nested checkout of the project, keyed by
     await callTest(server, id, `cd ${dir} && node --test leaf.test.mjs`)
     expect(await lastToolResult(server, id)).toContain('must name the top of a Git checkout')
   }
+  await mkdir(join(project, 'v2/empty'), { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: join(project, 'v2/empty') })
+  await callTest(server, id, 'cd v2/empty && node --test leaf.test.mjs')
+  const snapshotFailed = await lastToolResult(server, id)
+  expect(snapshotFailed).toContain('cd <repo> && pnpm test')
+  expect(snapshotFailed).toContain('testReason')
   expect(await logs(server)).toHaveLength(2)
 })
 
