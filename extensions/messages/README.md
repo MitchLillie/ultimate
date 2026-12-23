@@ -128,7 +128,7 @@ question texts or refs. The card renders exactly what was declared; nothing is e
 Under the outgoing `ask` card in the asker's transcript, and under the selected item in the Inbox. One question is open
 at a time; the others fold to a line with their answer (`1b drop them`) when picked. Kinds: `choice`, `multi`,
 `confirm` (Yes/No), `scale` and `text`; options offer "Something else…", and an option's Markdown `preview` shows beside
-it. Recommended options say "my pick" and start chosen. A note field goes after the answer lines, or alone
+it. Recommended options say "my pick" but start unselected. A note field goes after the answer lines, or alone
 ("Send note"). Send submits immediately and locks the card while the answer is in flight. If sending fails, the picks
 and note stay editable. Dismiss closes the message without an answer. A message without questions gets a one-line
 answer field.

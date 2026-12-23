@@ -270,7 +270,7 @@ it('Enter and Escape on another control are that control’s, not the card’s',
   expect(page.querySelector('[data-selected]')?.textContent).toContain('Status line')
 })
 
-it('advances on Enter with recommended picks and sends immediately on the last question', async () => {
+it('shows recommendations but sends on Enter only after an explicit choice', () => {
   const recommended: Message = {
     ...message,
     id: 9,
@@ -283,31 +283,33 @@ it('advances on Enter with recommended picks and sends immediately on the last q
       {
         text: 'Which label?',
         kind: 'choice',
-        options: [{ label: 'Resume' }, { label: 'Résumé', recommended: true }],
+        options: [{ label: 'Resume' }, { label: 'Résumé', recommended: true, preview: 'Accented' }],
       },
     ],
   }
   const card = renderSolid(() => <MessageQuestions message={recommended} keys={true} />)
   const current = () => card.querySelector('[data-question] fieldset[data-current]')
-  expect(current()?.closest('[data-question]')?.getAttribute('data-question')).toBe('0')
-  document.body.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-  )
-  flush()
-  expect(current()?.closest('[data-question]')?.getAttribute('data-question')).toBe('1')
+  const key = (value: string) => {
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }),
+    )
+    flush()
+  }
+  expect(current()?.textContent).toContain('my pick')
+  expect(card.querySelector('[data-selected]')).toBeNull()
+  expect(card.querySelector<HTMLButtonElement>('[data-send]')?.disabled).toBe(true)
+  key('Enter')
+  expect(current()?.textContent).toContain('preview · Résumé')
+  key('Enter')
   expect(harness.actions).toEqual([])
-  document.body.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-  )
+  key('2')
+  key('Enter')
   expect(harness.actions).toEqual([
     {
       name: 'answer',
       args: {
         messageId: 9,
-        answers: [
-          { question: 'Where should it sit?', answer: 'Sidebar' },
-          { question: 'Which label?', answer: 'Résumé' },
-        ],
+        answers: [{ question: 'Which label?', answer: 'Résumé' }],
       },
       source: 'person',
     },

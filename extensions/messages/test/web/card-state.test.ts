@@ -34,31 +34,18 @@ describe('the answer card state', () => {
     expect(choiceForKey(plain, 'a')).toBeUndefined()
   })
 
-  it('opens with every pick chosen, on the first question without one, and keeps what the user changed or cleared', () => {
-    const questions = [lettered, confirm, plain]
-    expect(cardOf({}, 'message:5', questions)).toEqual({
-      drafts: { 0: { chosen: [0] }, 2: { chosen: [1] } },
-      note: '',
-      current: 1,
-      text: '',
-    })
-    const changed = {
-      'message:5': {
-        drafts: { 0: { chosen: [2] }, 2: { chosen: [] } },
-        note: '',
-        current: 0,
-        text: '',
-      },
-    }
-    expect(cardOf(changed, 'message:5', questions).drafts).toEqual({
-      0: { chosen: [2] },
-      2: { chosen: [] },
-    })
-    const noteOnly = { 'message:5': { drafts: {}, note: 'Later', current: 1, text: '' } }
-    expect(cardOf(noteOnly, 'message:5', questions).drafts).toEqual({
-      0: { chosen: [0] },
-      2: { chosen: [1] },
-    })
+  it('counts only explicit answers even when every question has a recommendation', () => {
+    const questions: Question[] = [lettered, { ...plain, kind: 'multi' }]
+    const fresh = cardOf({}, 'message:5')
+    expect(fresh.drafts).toEqual({})
+    expect(answered(questions, fresh.drafts)).toEqual([])
+
+    const saved = { ...fresh, drafts: { 0: { chosen: [2] } }, note: 'Later', current: 1 }
+    const restored = cardOf({ 'message:5': saved }, 'message:5')
+    expect(restored).toEqual(saved)
+    expect(answered(questions, restored.drafts)).toEqual([
+      { question: 'Branch starts', answer: 'Leave as is' },
+    ])
   })
 
   it('sends only answered questions, in order, a multiple choice as a list', () => {

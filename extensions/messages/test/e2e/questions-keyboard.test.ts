@@ -103,11 +103,10 @@ it('answers a decisions card with letters, arrows and Enter', async () => {
   const { conversation, ask, asked, page, card } = await openCard()
   // The composer takes focus on desktop and keeps its keys; the card takes them once the user leaves it.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  // The picks are already chosen. Question 1: b; down to 2: a; down to 3: b; back up twice and change 1 to c.
+  // Question 1: b; down to 2: a; down to 3: b; back up twice and change 1 to c.
   const selected = card.locator('button[aria-current="true"]')
-  expect(await selected.count()).toBe(3)
-  await page.keyboard.press('ArrowUp')
-  await page.keyboard.press('ArrowUp')
+  expect(await selected.count()).toBe(0)
+  expect(await card.locator('[data-send]').isDisabled()).toBe(true)
   await page.keyboard.press('b')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('a')
@@ -138,16 +137,17 @@ it('answers a decisions card with letters, arrows and Enter', async () => {
   // then answers "Noted." instead of asking again.
   await until(async () => (await answer())!.state === 'answered')
 
-  // A fresh card opens with the recommended picks. Enter advances and sends on the last question.
+  // Choose each recommendation explicitly. Enter advances and sends on the last question.
   await (await conversation.submit({ type: 'input', content: 'ask' }, context)).wait(context)
   await until(async () => (await ask())!.id !== asked.id)
   const second = (await ask())!
   const next = page.locator(`[data-questions-card="message:${second.id}"]`)
   await next.locator('fieldset').nth(2).waitFor()
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('Enter')
+  for (let i = 0; i < questions.length; i++) {
+    await page.keyboard.press('a')
+    await page.keyboard.press('Enter')
+  }
   const picked = async () =>
     (await log())?.messages.find((m) => m.re === second.id && m.from === 'user')
   await until(async () => !!(await picked()))
@@ -194,8 +194,9 @@ it('keeps an answer that is still in flight when the page is left', async () => 
     await held.promise
     await route.continue()
   })
+  await card.getByRole('button', { name: 'Option 1 · one-line intent plus breadcrumb' }).click()
   await card
-    .getByRole('button', { name: `Send: answer to message ${asked.id}`, exact: true })
+    .getByRole('button', { name: `Send 1 of 3: answer to message ${asked.id}`, exact: true })
     .click()
   await requested.promise
   expect(
@@ -208,7 +209,9 @@ it('keeps an answer that is still in flight when the page is left', async () => 
   const answer = async () =>
     (await log())?.messages.find((m) => m.re === asked.id && m.from === 'user')
   await until(async () => !!(await answer()))
-  expect((await answer())!.text).toMatch(/^1a\. .+\n\n2a\. .+\n\n3a\. Land it: yes$/)
+  expect((await answer())!.text).toBe(
+    '1a. Branch starts in the context: one-line intent plus breadcrumb',
+  )
   await until(async () => (await answer())!.state === 'answered')
 })
 
@@ -373,9 +376,9 @@ it('sends the answer when a phone tap lands on the edge of Send', async () => {
 
   const page = await newPage({ ...devices['Pixel 7'] })
   await page.goto(`${server.url}/?inbox=${id}`)
-  const send = page
-    .locator(`[data-questions-card="message:${id}"]`)
-    .getByRole('button', { name: `Send: answer to message ${id}`, exact: true })
+  const card = page.locator(`[data-questions-card="message:${id}"]`)
+  await card.getByRole('button', { name: 'Option 1 · Go, send it' }).tap()
+  const send = card.getByRole('button', { name: `Send: answer to message ${id}`, exact: true })
   await send.waitFor()
   const box = (await send.boundingBox())!
   const finger = [{ x: box.x + box.width / 2, y: box.y + box.height + 4, radiusX: 8, radiusY: 8 }]

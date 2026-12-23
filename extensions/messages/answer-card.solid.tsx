@@ -73,11 +73,10 @@ function AnswerCard(props: CardProps & { id: number }) {
   const questions = createMemo(() => props.message.questions ?? [])
   const card = () => cardKey(props.id)
   const [cards, setCards] = useUiState<Record<string, CardState>>(CARDS_KEY, {})
-  const state = createMemo(() => cardOf(cards(), card(), questions()))
+  const state = createMemo(() => cardOf(cards(), card()))
   const change = (edit: (old: CardState) => CardState, unrecorded = false) => {
     const key = card()
-    const list = questions()
-    const write = () => setCards((old) => ({ ...old, [key]: edit(cardOf(old, key, list)) }))
+    const write = () => setCards((old) => ({ ...old, [key]: edit(cardOf(old, key)) }))
     if (unrecorded) writingAs('app', write)
     else write()
   }
