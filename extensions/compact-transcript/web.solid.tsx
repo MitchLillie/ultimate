@@ -233,8 +233,11 @@ export default defineWebExtension({
       (entry) =>
         entry.kind === 'workspaces.lander-report' &&
         (entry.data as { outcome?: { outcome?: unknown } })?.outcome?.outcome === 'landed',
-      (entry) =>
-        entry.kind === 'threads.note' && (entry.data as { event?: unknown })?.event !== 'started',
+      (entry) => {
+        if (entry.kind !== 'threads.note') return false
+        const data = entry.data as { event?: unknown; summary?: unknown } | undefined
+        return data?.event !== 'started' && !data?.summary
+      },
     ],
   },
   provides: [

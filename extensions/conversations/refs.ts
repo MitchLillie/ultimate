@@ -72,13 +72,22 @@ export type AgentMarkStyle = { title?: string; icon?: string; tint?: string }
 /**
  * What makes a conversation a thread: it forked `source` at entry `at` with full history, and acts for `root`, the
  * first conversation up its chain of threads (a thread of @ultimate acts as @ultimate). `summary` is one paragraph on
- * the source's history before the fork, once the summary model wrote it. Empty on every other conversation.
+ * the source's history before the fork, once the summary model wrote it; the `wrap…` fields track Summarize & close
+ * (`threads.wrapUp`). Empty on every other conversation.
  */
 export type ThreadState = {
   source?: ConversationId
   at?: EntryId
   root?: ConversationId
   summary?: string
+  /** The running `threads.wrapUp` task: Summarize & close is summarizing this thread. */
+  wrapping?: number
+  /** Why the last Summarize & close failed; the thread stayed open and can retry. */
+  wrapFailed?: string
+  /** The last entry the previous Summarize & close covered; the next one summarizes only what came after. */
+  wrappedThrough?: EntryId
+  /** Set by the commit that wrapped the thread up, so its `Concluded` reactor leaves out the plain closed note. */
+  wrapped?: true
 }
 /** A thread's origin, on the thread (see `ThreadState`). */
 export const ThreadDoc = docRef<ThreadState>('conversations.thread')

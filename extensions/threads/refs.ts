@@ -19,6 +19,17 @@ export const StartAction = actionRef<
 >('threads', 'start')
 
 /**
+ * `{ id }` → `{ id }`: Summarize & close thread `id`. Stops its running answer, has the summary model write a brief
+ * of its discussion since the fork (or since the previous wrap-up) for its source, writes it there as the quiet
+ * `closed` note (it enters the source's context without waking it) and concludes the thread. Pressing again while it
+ * runs joins it. On failure nothing is written and the thread stays open with `wrapFailed` in its thread document.
+ */
+export const WrapUpAction = actionRef<{ id: ConversationId }, { id: ConversationId }>(
+  'threads',
+  'wrapUp',
+)
+
+/**
  * What a `threads.note` entry in a thread's source records: one outcome of thread `thread`. A thread started from the
  * composer carries its first `message` (text and pasted images), which the source shows as the user's own message.
  */
@@ -31,4 +42,4 @@ export type ThreadNote =
     }
   | { thread: ConversationId; event: 'branched'; branch: ConversationId; title?: string }
   | { thread: ConversationId; event: 'landed'; branch: ConversationId; sha: string }
-  | { thread: ConversationId; event: 'closed'; title?: string }
+  | { thread: ConversationId; event: 'closed'; title?: string; summary?: string }

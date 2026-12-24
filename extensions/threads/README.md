@@ -22,11 +22,20 @@ the user said to, steer it from the thread, never relay to main by message.
 messages other projects and starts branches, because those checks compare the conversation's `root`. Branches it
 starts belong to it: their reports reach the thread while it is open. **Conclude** closes the thread; its branches
 report to its source from then on (`starterOf` and `board.route` follow a concluded thread to its source at report
-time), and a branch's own input does not reopen it. The panel's **X** only hides the panel: a running answer carries
+time), and a branch's own input does not reopen it. **Summarize & close** (`wrapUp {id}`: the panel header's **Summarize & close** button, **Wrap up** when the panel is
+narrow, the sidebar thread row's menu, or any agent through `tools.action`) does the same with a closing brief. The
+`threads.wrapUp` task stops a running answer (the button asks first), has the summary model write a brief of at most
+150 words. It covers what was decided, what is open and the ids it names, from the thread's own talk and the reports
+it got since `threads.start`, or since the previous wrap-up after a reopen, with recognized credentials scrubbed (`lib/scrub.shared.ts`). Then, in
+one commit, it writes it into the source as the `closed` note and concludes the thread. The note enters the source's
+context without waking it. Pressing again while it runs joins it. With no summary model, a failed call, or a reply
+that arrived meanwhile, nothing is written and the thread stays open: the header shows why, with **Retry** and plain
+**Close**. The `wrap…` fields of `ThreadState` hold that state. The panel's **X** only hides the panel: a running answer carries
 on, and the thread stays in the sidebar.
 
 **Notes in the source.** The source gets a one-line `threads.note` per event, placed without waking it: a thread
-started, it started a branch, a branch of it landed, it closed. They are the breadcrumbs main reads to know what its
+started, it started a branch, a branch of it landed, it closed (with its brief after Summarize & close, shown
+below the line and left out of the compact transcript's fold). They are the breadcrumbs main reads to know what its
 threads are doing; the full story is in the thread.
 
 **UI.** The source's transcript shows "N replies · title" under the entry a thread forked from ("replying…" while it

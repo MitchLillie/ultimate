@@ -1,10 +1,17 @@
 import type { ConversationId, EntryId, EntryRecord } from '@earendil-works/pi-durable'
-import { MessagesSquare } from '@lucide/solid'
+import { CircleCheck, Ellipsis, ListChecks, MessagesSquare } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { createMemo, createSignal, For, onSettled, Show, useContext } from 'solid-js'
 import { Shimmer } from '@/components/ai/shimmer.solid.tsx'
 import { Button } from '@/components/ui/button.solid.tsx'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu.solid.tsx'
+import {
+  api,
   cn,
   formatAgo,
   showSurface,
@@ -21,6 +28,8 @@ import { handoffOf } from '../lineage/ui.solid.tsx'
 import { AnchorScope, USER_BUBBLE_BORDER } from './anchor.solid.tsx'
 import { StartEntry } from './entries.shared.ts'
 import { opensThread } from './note.solid.tsx'
+import { ConcludeAction } from '../conversations/refs.ts'
+import { useWrapUp, WrapUpDialog } from './wrap-up.solid.tsx'
 import {
   useInlineThreadHosts,
   useThreadsByEntry,
@@ -334,7 +343,7 @@ function SidebarThread(props: {
     )
   }
   return (
-    <li>
+    <li class="group/thread-row relative flex min-w-0 items-center">
       <Button
         aria-current={active() ? 'true' : undefined}
         aria-label={`Open thread #${props.thread.id} of #${props.source}`}
@@ -368,8 +377,44 @@ function SidebarThread(props: {
           {(tag) => <FeatureTag class="max-w-[45%] shrink-0" feature={tag()} />}
         </Show>
         <span class="min-w-0 flex-1 truncate text-left">{props.thread.title ?? 'Thread'}</span>
-        <span class="shrink-0 text-muted-foreground/50">#{props.thread.id}</span>
+        <span class="shrink-0 text-muted-foreground/50 group-focus-within/thread-row:hidden group-hover/thread-row:hidden pointer-coarse:hidden">
+          #{props.thread.id}
+        </span>
       </Button>
+      <ThreadMenu thread={props.thread.id} />
     </li>
+  )
+}
+
+function ThreadMenu(props: { thread: ConversationId }) {
+  const wrap = useWrapUp(() => props.thread)
+  return (
+    <>
+      <DropdownMenu
+        modal={false}
+        onAction={(value) => {
+          if (value === 'wrap-up') void wrap.request()
+          if (value === 'close') void api.action(ConcludeAction, { ids: [props.thread] })
+        }}
+      >
+        <DropdownMenuTrigger
+          aria-label={`Thread actions for #${props.thread}`}
+          class="invisible absolute right-0 flex size-5 items-center justify-center rounded-sm text-muted-foreground outline-none group-focus-within/thread-row:visible group-hover/thread-row:visible pointer-coarse:visible hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-open:visible data-open:bg-sidebar-accent"
+        >
+          <Ellipsis class="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" class="w-48">
+          <DropdownMenuItem class="text-[0.7813rem]" disabled={wrap.running()} value="wrap-up">
+            <ListChecks />
+            {wrap.running() ? 'Summarizing…' : 'Summarize & close'}
+          </DropdownMenuItem>
+          <DropdownMenuItem class="text-[0.7813rem]" value="close">
+            <CircleCheck />
+            Close without summary
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <WrapUpDialog thread={props.thread} wrap={wrap} />
+    </>
   )
 }

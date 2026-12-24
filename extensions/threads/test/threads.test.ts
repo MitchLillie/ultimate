@@ -7,6 +7,7 @@ import { context } from '../../../server/harness.ts'
 import { eventHost, fauxServer, post, sourceCopy, temp, until } from '../../../test/helpers.ts'
 import { EventLog } from '../../../server/events.ts'
 import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
+import { UiState } from '../../../shared/ui-state.ts'
 import { Metadata } from '../../../server/metadata.ts'
 import { Concluded, Overview, Thread } from '../../conversations/api.ts'
 import { Messages } from '../../messages/api.ts'
@@ -26,6 +27,7 @@ afterEach(async () => {
 })
 
 async function fixture(options?: {
+  onWrapUp?: (input: string) => string | ReturnType<typeof fauxAssistantMessage>
   onThreadSummary?: (input: string) => string
   onBranchSummary?: (input: string) => string
 }) {
@@ -37,6 +39,10 @@ async function fixture(options?: {
     server.host.faux!.appendResponses([echo])
     const last = transcript.messages.findLast((m) => m.role !== 'system')!
     const text = typeof last.content === 'string' ? last.content : JSON.stringify(last.content)
+    if (text.includes('The thread since it started') && options?.onWrapUp) {
+      const reply = options.onWrapUp(text)
+      return typeof reply === 'string' ? fauxAssistantMessage(reply) : reply
+    }
     if (text.includes('Source conversation before the fork') && options?.onThreadSummary)
       return fauxAssistantMessage(options.onThreadSummary(text))
     if (text.includes('Recent conversation (untrusted source text') && options?.onBranchSummary)
@@ -424,4 +430,111 @@ it('a thread that compacted its own history is told its own number again', async
   await post(server, `/api/conversations/${thread}/submit`, { text: 'after compaction' })
   await server.harness.waitForIdle(context)
   expect(requests.at(-1)!.messages.some((m) => m.content === own)).toBe(true)
+})
+
+it('Summarize & close writes one quiet summarized closed note in the source and concludes the thread; a reopened thread summarizes only what is new', async () => {
+  const inputs: string[] = []
+  const { server, entries, ultimate, start } = await fixture({
+    onWrapUp: (input) => {
+      inputs.push(input)
+      return inputs.length === 1
+        ? 'Decided: tag bubbles. Key was sk-abcdefghijklmnopqrstuvwxyz123456.'
+        : 'Then: hue borders.'
+    },
+  })
+  await post(server, `/api/conversations/${ultimate}/submit`, { text: 'main before fork' })
+  await server.harness.waitForIdle(context)
+  const thread = await start('talk about tags OPENAI_KEY=sk-live-supersecretvalue1234567890')
+  await until(async () => (await entries(thread)).some((e) => e.kind === 'pi.assistant'))
+  await server.harness.waitForIdle(context)
+  const mainAnswers = async () =>
+    (await entries(ultimate)).filter((e) => e.kind === 'pi.assistant').length
+  const answersBefore = await mainAnswers()
+
+  const wrap = () =>
+    post(server, '/api/extensions/threads/actions/wrapUp', { args: { id: thread } })
+  const first = await wrap()
+  expect(first.data.error).toBeUndefined()
+  const closedNotes = async () =>
+    (await entries(ultimate)).filter(
+      (e) => e.kind === 'threads.note' && (e.data as { event?: string }).event === 'closed',
+    )
+  await until(async () => (await closedNotes()).length === 1)
+  await server.harness.waitForIdle(context)
+
+  expect(inputs[0]).toContain('talk about tags')
+  expect(inputs[0]).not.toContain('main before fork')
+  expect(inputs[0]).not.toContain('supersecretvalue')
+  const [note] = await closedNotes()
+  expect(note.data).toMatchObject({ thread, event: 'closed' })
+  const summary = (note.data as { summary?: string }).summary!
+  expect(summary).toContain('Decided: tag bubbles.')
+  expect(summary).not.toContain('abcdefghijklmnop')
+  expect(textOf(note.model![0].content)).toContain(summary)
+  const concluded = await eventHost(() => server.harness, 'test').eventLog.recent({
+    events: [Concluded],
+  })
+  expect(concluded.some((event) => event.data.conversations.includes(thread))).toBe(true)
+  expect(await mainAnswers()).toBe(answersBefore)
+  expect(await server.harness.snapshot(Thread, thread, context)).not.toHaveProperty('wrapping')
+  expect((await wrap()).data.error).toMatch(/already closed/)
+
+  await post(server, `/api/conversations/${thread}/submit`, { text: 'and hue borders?' })
+  await server.harness.waitForIdle(context)
+  expect((await wrap()).data.error).toBeUndefined()
+  await until(async () => (await closedNotes()).length === 2)
+  await server.harness.waitForIdle(context)
+  expect(inputs[1]).toContain('and hue borders?')
+  expect(inputs[1]).not.toContain('talk about tags')
+  expect(await closedNotes()).toHaveLength(2)
+})
+
+it('Summarize & close stops a busy thread first, and on a failed summary writes nothing and keeps the thread open', async () => {
+  let fail = true
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const { server, entries, ultimate, start } = await fixture({
+    onWrapUp: () =>
+      fail
+        ? fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'provider down' })
+        : 'Brief.',
+  })
+  await post(server, `/api/conversations/${ultimate}/submit`, { text: 'hello' })
+  await server.harness.waitForIdle(context)
+  const thread = await start('first')
+  await until(async () => (await entries(thread)).some((e) => e.kind === 'pi.assistant'))
+  await server.harness.waitForIdle(context)
+  const closed = async () =>
+    (await entries(ultimate)).some(
+      (e) => e.kind === 'threads.note' && (e.data as { event?: string }).event === 'closed',
+    )
+
+  await post(server, '/api/extensions/threads/actions/wrapUp', { args: { id: thread } })
+  await until(
+    async () => (await server.harness.snapshot(Thread, thread, context))?.wrapFailed !== undefined,
+  )
+  expect((await server.harness.snapshot(Thread, thread, context))?.wrapFailed).toMatch(
+    /Summary failed/,
+  )
+  expect(await closed()).toBe(false)
+  const ui = await server.harness.snapshot(UiState, ROOT_CONVERSATION_ID, context)
+  expect((ui?.['ext.conversations.concluded'] as number[] | undefined) ?? []).not.toContain(thread)
+
+  fail = false
+  server.host.faux!.appendResponses([
+    async () => {
+      await held
+      return fauxAssistantMessage('slow answer')
+    },
+  ])
+  const sent = post(server, `/api/conversations/${thread}/submit`, { text: 'keep going' })
+  await until(async () =>
+    (await entries(thread)).some((e) => textOf(e.model?.[0]?.content ?? '') === 'keep going'),
+  )
+  await post(server, '/api/extensions/threads/actions/wrapUp', { args: { id: thread } })
+  release()
+  await sent
+  await until(closed)
+  await server.harness.waitForIdle(context)
+  expect(await server.harness.snapshot(Thread, thread, context)).not.toHaveProperty('wrapFailed')
 })

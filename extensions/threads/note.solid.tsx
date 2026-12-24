@@ -1,6 +1,7 @@
 import { GitBranch, GitMerge, MessagesSquare } from '@lucide/solid'
 import type { ConversationId, EntryRecord } from '@earendil-works/pi-durable'
-import { createMemo, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { Markdown } from '@/components/markdown/markdown.solid.tsx'
 import { Shimmer } from '@/components/ai/shimmer.solid.tsx'
 import { ToolImage } from '@/components/ai/tool.solid.tsx'
 import { Button } from '@/components/ui/button.solid.tsx'
@@ -208,7 +209,12 @@ function NoteLine(props: { entry: EntryRecord & { data: ThreadNote } }) {
     const data = note()
     return data.event === 'closed' || data.event === 'started' ? data.thread : data.branch
   }
-  return (
+  const summary = () => {
+    const data = note()
+    return data.event === 'closed' ? data.summary : undefined
+  }
+  const [expanded, setExpanded] = createSignal(false)
+  const line = (
     <Button
       aria-label={`Open #${target()} (thread note at entry ${props.entry.id})`}
       class="flex w-full min-w-0 items-center gap-3 font-mono text-[0.6875rem] font-normal text-muted-foreground/70 before:h-px before:flex-1 before:bg-border/70 after:h-px after:flex-1 after:bg-border/70 hover:text-foreground"
@@ -247,11 +253,41 @@ function NoteLine(props: { entry: EntryRecord & { data: ThreadNote } }) {
           </Match>
           <Match when={note().event === 'closed'}>
             <MessagesSquare class="size-3 shrink-0" />
-            <span class="shrink-0">thread closed ·</span>
+            <span class="shrink-0">
+              {summary() ? 'thread summarized & closed ·' : 'thread closed ·'}
+            </span>
             <ConversationRef id={target()} title={title()} />
           </Match>
         </Switch>
       </span>
     </Button>
+  )
+  return (
+    <Show when={summary()} fallback={line}>
+      {(text) => (
+        <div class="flex min-w-0 flex-col gap-1.5" data-thread-summary={note().thread}>
+          {line}
+          <div class="mx-auto w-full max-w-[80%] rounded-md border border-border/60 bg-muted/25 px-3 py-2">
+            <Markdown
+              class={cn(
+                'text-[0.8125rem] leading-relaxed text-foreground/85',
+                !expanded() && 'line-clamp-4',
+              )}
+              text={text()}
+              without={['img']}
+            />
+            <Button
+              aria-label={`${expanded() ? 'Collapse' : 'Expand'} the summary of thread #${note().thread}`}
+              class="mt-1 h-auto p-0 font-mono text-[0.6875rem] font-normal text-muted-foreground hover:text-foreground"
+              onClick={() => void setExpanded(!expanded())}
+              size={null}
+              variant={null}
+            >
+              {expanded() ? 'less' : 'more'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Show>
   )
 }

@@ -46,6 +46,7 @@ import { ThreadStartCard } from '../messages/ui.solid.tsx'
 import { UnderRow, Unlisted } from '../sidebar/ui.solid.tsx'
 import { StartAction } from './refs.ts'
 import { NoteRow } from './note.solid.tsx'
+import { WrapUpButton } from './wrap-up.solid.tsx'
 import { RepliesMark, SidebarThreads, ThreadedMessage } from './rows.solid.tsx'
 import {
   PANEL,
@@ -269,7 +270,7 @@ function PanelHeader(props: {
   const closed = () => props.thread !== undefined && concluded().includes(props.thread)
   return (
     <header
-      class="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border/60 pr-1 pl-3"
+      class="@container flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border/60 pr-1 pl-3"
       data-feature={feature()}
       data-thread-header={props.thread ?? 'draft'}
     >
@@ -301,9 +302,11 @@ function PanelHeader(props: {
       >
         of #{props.source}
       </Button>
+      <span class="ml-auto" />
+      <Show when={props.thread}>{(thread) => <WrapUpButton thread={thread()} />}</Show>
       <Button
         aria-label={props.thread ? `Hide thread #${props.thread}` : 'Discard new thread'}
-        class="ml-auto size-7 shrink-0 text-muted-foreground"
+        class="size-7 shrink-0 text-muted-foreground"
         onClick={() => props.onClose()}
         size="icon"
         title={
