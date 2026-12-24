@@ -6,6 +6,17 @@ The Secrets section uses `list`, `set { name, value }`, and `delete { name }`. R
 
 Other server facets import `readSecret(userHome, name)` from `lib/secrets.ts`. An action of another extension that takes a secret writes it through `SecretsApi.set` (`api.ts`). Declare required names through the server facet's `secrets` export. The store is independent of project state and `ULTIMATE_HOME`.
 
+## External provider
+
+With `"secrets": { "command": ["/path/to/helper"], "ttlSeconds": 60 }` in `~/.ultimate/settings.json`, every read and
+write goes to that helper instead of the file, with no fallback to it: `helper list` prints `{"NAME": "value"}`,
+`helper set NAME` reads the value from stdin, `helper delete NAME` removes it ([settings](../../docs/settings.md)).
+`lib/secrets.ts` caches one `list` per user home for `ttlSeconds`, shares it between concurrent reads, and drops it after
+each write. The panel looks and works the same; rows show `set` without a time, since the provider keeps none. A
+failure, a 10 s timeout or invalid JSON reads as no secrets: `readSecret` and model auth find nothing, the panel's `list`
+shows the helper's message inline, and the setup check warns once with it. Entries with an invalid name or value are skipped and named
+like the file's.
+
 ## UI
 
 Settings' **Secrets** section (palette: `Secrets…`) lists every secret an enabled extension declares and every stored one, and adds your own. It reads `list` when it opens, after each save or delete, and when the enabled extensions change in system info.

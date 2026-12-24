@@ -156,7 +156,7 @@ const shortPath = (host: Pick<CheckHost, 'projectRoot' | 'userHome'>, path: stri
       : path
 
 async function secretsArea(host: AreaHost): Promise<SetupIssue[]> {
-  const { secrets, invalid } = await readStore(host.userHome)
+  const { secrets, invalid, source, failure } = await readStore(host.userHome)
   const set = new Set(Object.keys(secrets))
   const chosen = new Map<string, string[]>()
   const optional = new Map<string, string[]>()
@@ -171,10 +171,17 @@ async function secretsArea(host: AreaHost): Promise<SetupIssue[]> {
   const issues: SetupIssue[] = Object.entries(invalid).map(([name, impact]) => ({
     area: 'Secrets',
     status: 'warn',
-    summary: `${JSON.stringify(name)} unreadable in ~/.ultimate/secrets.json`,
+    summary: `${JSON.stringify(name)} unreadable in ${source}`,
     impact,
     ...(validName(name) ? { fix: { label: 'Set again', secret: name } } : {}),
   }))
+  if (failure)
+    issues.unshift({
+      area: 'Secrets',
+      status: 'warn',
+      summary: 'the secret provider failed',
+      impact: `${failure}. Fix the helper named by secrets.command in ~/.ultimate/settings.json; until then every secret reads as missing.`,
+    })
   if (!chosen.size && !optional.size && !issues.length)
     return [{ area: 'Secrets', status: 'ok', summary: 'all set' }]
   const users = (missing: Map<string, string[]>) => [...new Set([...missing.values()].flat())]

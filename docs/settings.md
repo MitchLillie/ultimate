@@ -42,6 +42,13 @@ for example `{ "laptop": { "my-app": "https://laptop.tail1234.ts.net:4747" } }`:
 must be in its `tailscale.allow`). The projects rail lists every machine named there with all its running projects,
 so one entry per machine is enough for the rail (`extensions/projects/README.md`). A project running on this machine answers here first unless another machine is
 named; a project listed on several machines needs a `machine` (`lib/remote.ts`).
+`secrets` (user settings only, `{ "command": ["/path/to/helper", ...], "ttlSeconds": 60 }`) keeps secrets in an
+external store instead of `~/.ultimate/secrets.json`, which is then neither read nor written. Ultimate runs the command
+without a shell, adding `list` (prints a JSON object `{"NAME": "value"}`), `set NAME` (the value arrives on stdin, one
+trailing newline stripped) or `delete NAME`; each exits 0, or non-zero with a message on stderr that never holds a value,
+and is killed after 10 s. Values never go in arguments, logs or errors. `list` results are cached per user home for
+`ttlSeconds` (default 60; 0 lists on every read) and dropped after each `set` or `delete`. A failing provider reads as no
+secrets and shows one setup warning with its message (`extensions/secrets/README.md`).
 Compaction thresholds come from Pi's settings (`~/.pi/agent/settings.json`, then `<project>/.pi/settings.json`,
 key `compaction`: `enabled`, `reserveTokens`, `keepRecentTokens`) over Pi Durable's defaults (reserve 16k, keep 20k,
 background compaction 32k below the blocking threshold), which suit a ~200k window. `lib/compaction.ts`

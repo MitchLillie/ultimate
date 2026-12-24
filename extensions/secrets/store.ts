@@ -1,12 +1,20 @@
 import { chmod, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeJson } from '../../lib/json-file.ts'
-import { readStore, validateName, validateValue } from '../../lib/secrets.ts'
+import {
+  readStore,
+  secretProvider,
+  validateName,
+  validateValue,
+  writeToProvider,
+} from '../../lib/secrets.ts'
 import { acquireLock } from '../../lib/lock.ts'
 
 export async function writeSecret(userHome: string, name: string, value?: string) {
   validateName(name)
   if (value !== undefined) validateValue(value)
+  const provider = await secretProvider(userHome)
+  if (provider) return writeToProvider(userHome, provider, name, value)
   const directory = join(userHome, '.ultimate')
   await mkdir(directory, { recursive: true, mode: 0o700 })
   await chmod(directory, 0o700)
