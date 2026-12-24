@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { removeTemp, temp } from '../../../../test/helpers.ts'
+import { fauxServer, removeTemp, temp } from '../../../../test/helpers.ts'
 import { check } from '../../../setup/server.ts'
 import {
   readSecret,
@@ -100,4 +100,24 @@ it('fails a write with the helper message and reports invalid entries against th
   await expect(writeSecret(home, 'GOOD', 'sentinel-write')).rejects.toThrow(
     /^Secret provider set exited 3: vault is locked$/,
   )
+})
+
+it('reports the provider as the source from settings alone, without running the helper', async () => {
+  const { home, calls } = await setup({ secrets: {} })
+  const server = await fauxServer({
+    ultimateRoot: resolve('.'),
+    projectRoot: home,
+    userHome: home,
+    home: join(home, 'state'),
+  })
+  homes.push(join(home, 'state'))
+  try {
+    const invoke = (action: string) =>
+      server.extensions.invoke('secrets', action, null, new AbortController().signal)
+    const before = (await calls()).length
+    expect(await invoke('source')).toBe('provider')
+    expect(await calls()).toHaveLength(before)
+  } finally {
+    await server.close()
+  }
 })

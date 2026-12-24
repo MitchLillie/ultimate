@@ -12,7 +12,7 @@ export type Secret = {
   url?: string
   /** The extensions that declare it. */
   declaredBy: string[]
-  /** Stored in the user's secrets file. */
+  /** Stored in the secret store. */
   set: boolean
   /** The model provider whose configured auth stands in for it, when it has auth. */
   via?: string
@@ -21,10 +21,14 @@ export type Secret = {
 }
 /** What a change leaves: whether the secret is set now, and when it changed. */
 export type Written = { name: string; set: boolean; updatedAt?: string }
+/** Where secrets live: the user's file, or the external provider `secrets.command` names. */
+export type SecretSource = 'file' | 'provider'
 
 /** No arguments → every declared or stored secret by name, without values. */
 export const ListAction = actionRef<null, Secret[]>('secrets', 'list')
-/** `{ name, value }` → the stored secret: save `value` under `name` in the user's secrets file. */
+/** No arguments → where secrets are stored, from settings only, without asking the provider. */
+export const SourceAction = actionRef<null, SecretSource>('secrets', 'source')
+/** `{ name, value }` → the stored secret: save `value` under `name` in the secret store. */
 export const SetAction = actionRef<{ name: string; value: string }, Written>('secrets', 'set')
-/** `{ name }` → the secret, now unset: remove it from the user's secrets file. */
+/** `{ name }` → the secret, now unset: remove it from the secret store. */
 export const DeleteAction = actionRef<{ name: string }, Written>('secrets', 'delete')

@@ -1,8 +1,9 @@
 Manage user-global secrets through metadata-only server actions, shared by every Ultimate project.
 
-Values live in `~/.ultimate/secrets.json`, plaintext at 0600 in a 0700 directory, like Pi's `auth.json`. This is not a vault: the agent's shell runs as the same user and can access the file. Prompt guidance prevents accidental reading, not malicious access. Never include values in conversations, notices, documents, or logs.
+Values live in `~/.ultimate/secrets.json`, plaintext at 0600 in a 0700 directory, like Pi's `auth.json`, unless the user setting `secrets.command` names an external provider (below). This is not a vault: the agent's shell runs as the same user and can access the file. Prompt guidance prevents accidental reading, not malicious access. Never include values in conversations, notices, documents, or logs.
 
-The Secrets section uses `list`, `set { name, value }`, and `delete { name }`. Rotation means setting the same name again; deletion removes it. Results contain metadata only. Writes use atomic rename under a pid-owned lock shared across processes. Unsafe file permissions are refused; fix them with `chmod 600 ~/.ultimate/secrets.json`.
+The Secrets section uses `list`, `source` (where secrets are stored: the file or the provider, read from settings
+only), `set { name, value }`, and `delete { name }`. Rotation means setting the same name again; deletion removes it. Results contain metadata only. Writes use atomic rename under a pid-owned lock shared across processes. Unsafe file permissions are refused; fix them with `chmod 600 ~/.ultimate/secrets.json`.
 
 Other server facets import `readSecret(userHome, name)` from `lib/secrets.ts`. An action of another extension that takes a secret writes it through `SecretsApi.set` (`api.ts`). Declare required names through the server facet's `secrets` export. The store is independent of project state and `ULTIMATE_HOME`.
 
@@ -12,7 +13,8 @@ With `"secrets": { "command": ["/path/to/helper"], "ttlSeconds": 60 }` in `~/.ul
 write goes to that helper instead of the file, with no fallback to it: `helper list` prints `{"NAME": "value"}`,
 `helper set NAME` reads the value from stdin, `helper delete NAME` removes it ([settings](../../docs/settings.md)).
 `lib/secrets.ts` caches one `list` per user home for `ttlSeconds`, shares it between concurrent reads, and drops it after
-each write. The panel looks and works the same; rows show `set` without a time, since the provider keeps none. A
+each write. The panel's subtitle names the external provider (`secrets.command`) instead of the file; rows show `set`
+without a time, since the provider keeps none. A
 failure, a 10 s timeout or invalid JSON reads as no secrets: `readSecret` and model auth find nothing, the panel's `list`
 shows the helper's message inline, and the setup check warns once with it. Entries with an invalid name or value are skipped and named
 like the file's.

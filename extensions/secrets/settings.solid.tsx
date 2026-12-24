@@ -27,7 +27,7 @@ import {
   useSystem,
 } from '@/sdk/solid'
 import { openSettings } from '../settings/ui.solid.tsx'
-import { DeleteAction, ListAction, SetAction } from './refs.ts'
+import { DeleteAction, ListAction, SetAction, SourceAction } from './refs.ts'
 import type { Secret } from './refs.ts'
 
 const [requested, setRequested] = createRoot(() => createSignal<string>())
@@ -366,6 +366,7 @@ export function SecretsSummary() {
 
 export function Secrets() {
   const { data, error, loading, isOptional } = useSecrets()
+  const source = useAction(SourceAction, null, { conversation: ROOT, onError: keepLast })
   const now = useNow(30_000)
   const [open, setOpen] = createSignal<OpenEditor>()
   const adding = () => (open()?.kind === 'add' ? open() : undefined)
@@ -394,8 +395,16 @@ export function Secrets() {
     <section>
       <div class="flex items-center gap-2 px-3 pb-2">
         <p class="min-w-0 flex-1 text-[0.7813rem] leading-snug text-muted-foreground">
-          Plain text in <span class="font-mono">~/.ultimate/secrets.json</span>, readable only by
-          your user, shared by every project.
+          <Switch>
+            <Match when={source.data() === 'provider'}>
+              Stored by your external secret provider (
+              <span class="font-mono">secrets.command</span>), shared by every project.
+            </Match>
+            <Match when={source.data() !== 'provider'}>
+              Plain text in <span class="font-mono">~/.ultimate/secrets.json</span>, readable only
+              by your user, shared by every project.
+            </Match>
+          </Switch>
         </p>
         <Show when={loading() && !data()}>
           <LoaderCircle class="size-3 animate-spin text-muted-foreground" />

@@ -65,6 +65,7 @@ it('surfaces valid declarations, metadata including declaredBy, and never leaks 
   const sentinel = 'ULT102-SENTINEL-DO-NOT-LEAK'
   const invoke = (action: string, args: Parameters<typeof server.extensions.invoke>[2]) =>
     server.extensions.invoke('secrets', action, args, new AbortController().signal)
+  expect(await invoke('source', null)).toBe('file')
   const results = [
     await invoke('list', null),
     await invoke('set', { name: 'PARALLEL_API_KEY', value: sentinel }),

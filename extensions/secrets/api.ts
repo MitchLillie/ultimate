@@ -3,7 +3,7 @@ import { defineApi } from '../../shared/extension-api.ts'
 import type { Written } from './refs.ts'
 
 export type SecretsService = {
-  /** Store `value` under `name` in the user's secrets file; returns metadata only. For flows the user drives. */
+  /** Store `value` under `name` in the user's secret store (file or external provider); returns metadata only. For flows the user drives. */
   set(name: string, value: string): Promise<Written>
 }
 /** Secret writes for another extension's flow, such as sync's Join card; `need` it. */

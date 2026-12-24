@@ -9,11 +9,12 @@ import { expectDistinctAgentNames } from '../../../../test/web/agent-names.ts'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
 import { reads, store } from '../../../../web/src/sdk/client.ts'
 import { Secrets, SecretsSummary } from '../../settings.solid.tsx'
-import type { Secret } from '../../refs.ts'
+import type { Secret, SecretSource } from '../../refs.ts'
 
 const harness = vi.hoisted(() => ({
   stream: undefined as FakeSource | undefined,
   secrets: [] as Secret[],
+  source: 'file' as SecretSource,
   request: vi.fn<typeof fetch>(),
 }))
 vi.mock('../../../../web/src/sdk/client.ts', async () => {
@@ -24,6 +25,8 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   harness.request.mockImplementation(async (path, init) => {
     if (path === '/api/extensions/secrets/actions/list')
       return Response.json({ result: harness.secrets })
+    if (path === '/api/extensions/secrets/actions/source')
+      return Response.json({ result: harness.source })
     if (path === '/api/extensions/secrets/actions/set') {
       const { args } = JSON.parse(init!.body as string) as { args: { name: string } }
       harness.secrets.push({ name: args.name, declaredBy: [], set: true })
@@ -153,4 +156,36 @@ it("shows a default extension's unset secret as optional, not missing", async ({
   } as SystemInfo)
   flush()
   expect(summary.querySelector('.text-warning')?.textContent).toBe('1 secret missing')
+})
+
+it('keeps the file subtitle without secrets.command and names the provider with it', async ({
+  onTestFinished,
+}) => {
+  store.start()
+  onTestFinished(() => store.stop())
+  harness.stream!.open()
+  const panel = renderSolid(() => <Secrets />)
+  await reads.settledInUse()
+  flush()
+  expect(panel.querySelector('section p')?.textContent).toBe(
+    'Plain text in ~/.ultimate/secrets.json, readable only by your user, shared by every project.',
+  )
+})
+
+it('names the external provider in the subtitle when secrets.command is set', async ({
+  onTestFinished,
+}) => {
+  harness.source = 'provider'
+  onTestFinished(() => {
+    harness.source = 'file'
+  })
+  store.start()
+  onTestFinished(() => store.stop())
+  harness.stream!.open()
+  const panel = renderSolid(() => <Secrets />)
+  await reads.settledInUse()
+  flush()
+  expect(panel.querySelector('section p')?.textContent).toBe(
+    'Stored by your external secret provider (secrets.command), shared by every project.',
+  )
 })

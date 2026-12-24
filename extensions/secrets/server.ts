@@ -2,11 +2,11 @@ import { defineExtension } from '@earendil-works/pi-durable'
 import type { ExtensionAction } from '../../server/actions.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { providerKeyStandsIn } from '../../lib/openai.ts'
-import { secretMetadata, validateName, validateValue } from '../../lib/secrets.ts'
+import { secretMetadata, secretProvider, validateName, validateValue } from '../../lib/secrets.ts'
 import { writeSecret } from './store.ts'
 import { implementAction } from '../../lib/actions.ts'
 import { SecretsApi } from './api.ts'
-import { DeleteAction, ListAction, SetAction } from './refs.ts'
+import { DeleteAction, ListAction, SetAction, SourceAction } from './refs.ts'
 
 export default function secrets(host: ExtensionHost) {
   host.implement(SecretsApi, { set: (name, value) => writeSecret(host.userHome, name, value) })
@@ -51,6 +51,9 @@ export const actions: Record<string, ExtensionAction> = {
     }
     return [...items.values()].toSorted((a, b) => a.name.localeCompare(b.name))
   }),
+  source: implementAction(SourceAction, async (_args, { host }) =>
+    (await secretProvider(host.userHome)) ? 'provider' : 'file',
+  ),
   set: implementAction(SetAction, async (args, { host }) => {
     const input = args as { name?: unknown; value?: unknown } | null
     validateName(input?.name)
