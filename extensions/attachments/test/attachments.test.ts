@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, utimes } from 'node:fs/promises'
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { KEPT_MS, PIECE_BYTES } from '../limits.shared.ts'
@@ -101,12 +101,27 @@ it('removes an upload a restart interrupted, never one still running', async () 
 it('removes uploads older than 30 days and keeps newer ones', async () => {
   const { host } = await context()
   const now = Date.now()
-  const old = `${now - KEPT_MS - 1}-aaaa`
-  const fresh = `${now - 1000}-bbbb`
+  const old = `${now - KEPT_MS - 1}-aaaaaaaa`
+  const fresh = `${now - 1000}-bbbbbbbb`
   for (const name of [old, fresh])
     await mkdir(join(host.home, 'attachments', name), { recursive: true })
   await sweep(host.home, now)
   expect(await readdir(join(host.home, 'attachments'))).toEqual([fresh])
+})
+
+it('sweeps past a stray file in the attachments root and cleans expired uploads', async () => {
+  const { host } = await context()
+  const root = join(host.home, 'attachments')
+  await mkdir(root, { recursive: true })
+  const stray = join(root, 'recording.mov')
+  await writeFile(stray, 'kept')
+  const now = Date.now()
+  const old = `${now - KEPT_MS - 1}-aaaaaaaa`
+  const fresh = `${now - 1000}-bbbbbbbb`
+  for (const name of [old, fresh]) await mkdir(join(root, name), { recursive: true })
+  await sweep(host.home, now)
+  expect((await readdir(root)).toSorted()).toEqual(['recording.mov', fresh].toSorted())
+  expect(await readFile(stray, 'utf8')).toBe('kept')
 })
 
 it('references files in the prompt as lines the transcript reads back as chips', () => {

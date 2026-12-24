@@ -92,10 +92,16 @@ export async function sweep(home: string, now = Date.now(), startedAt = now) {
     },
   )
   for (const name of names) {
+    if (!uploadId.test(name)) continue
     const folder = join(uploadsOutsideCheckout(home), name)
-    const uploadedAtMs = Number(/^(\d{13})-/.exec(name)?.[1])
-    const partial = await stat(join(folder, unfinished)).catch((error: NodeJS.ErrnoException) => {
+    const info = await stat(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!info?.isDirectory()) continue
+    const uploadedAtMs = Number(name.slice(0, 13))
+    const partial = await stat(join(folder, unfinished)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
       throw error
     })
     if ((uploadedAtMs && now - uploadedAtMs > KEPT_MS) || (partial && partial.mtimeMs < startedAt))
