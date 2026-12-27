@@ -11,6 +11,8 @@ import type {
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { onCommit } from '../lib/commits.ts'
 import { inProcess } from '../lib/errors.shared.ts'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import type {
   ServerEvents,
   ConversationSummary,
@@ -114,6 +116,7 @@ function uiOps(ops: unknown): UiOp[] {
     return { key, value: value as JsonValue | undefined, who, seq: seq as number | undefined }
   })
 }
+const gzipAsync = promisify(gzip)
 const maxUiWriters = 1000
 const actionPath = /^\/api\/extensions\/([^/]+)\/actions\/([^/]+)$/
 const subscriptionPath = /^\/api\/events\/([0-9a-f-]+)$/
@@ -378,14 +381,16 @@ export async function createApi(
     if (ops.length) {
       sentTasks = next
       events.emit('tasksOps', ops)
-      publishSummaries(
-        summaries.map((summary) => ({
-          ...summary,
-          busy: Object.values(next.tasks).some(
-            (task) => task.conversationId === summary.id && !task.background,
-          ),
-        })),
-      )
+      const busyIds = new Set<ConversationId>()
+      for (const task of Object.values(next.tasks))
+        if (!task.background) busyIds.add(task.conversationId)
+      if (summaries.some((summary) => summary.busy !== busyIds.has(summary.id)))
+        publishSummaries(
+          summaries.map((summary) => {
+            const busy = busyIds.has(summary.id)
+            return summary.busy === busy ? summary : { ...summary, busy }
+          }),
+        )
     }
   })
   onGraph = () => {
@@ -733,7 +738,16 @@ export async function createApi(
           return true
         }
         if (request.method === 'GET' && url.pathname === '/api/models') {
-          json(200, await listModels(host.modelRuntime))
+          const models = JSON.stringify(await listModels(host.modelRuntime))
+          const compressed = /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/.test(
+            request.headers['accept-encoding'] ?? '',
+          )
+          response.writeHead(200, {
+            'Content-Type': 'application/json',
+            Vary: 'Accept-Encoding',
+            ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),
+          })
+          response.end(compressed ? await gzipAsync(models) : models)
           return true
         }
         if (request.method !== 'POST') throw new HttpError(404, 'Unknown endpoint')

@@ -514,7 +514,7 @@ function wrapUpTask(host: ExtensionHost) {
         }, ctx)
         if (!closed) return
         await host.want(Previews)?.stop([id], ctx)
-        await host.want(Release)?.release([id], ctx)
+        host.want(Release)?.release([id])
       },
     },
     abort: (_task, runtime, ctx) =>
