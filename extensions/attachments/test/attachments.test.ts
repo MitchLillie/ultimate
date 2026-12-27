@@ -124,6 +124,15 @@ it('sweeps past a stray file in the attachments root and cleans expired uploads'
   expect(await readFile(stray, 'utf8')).toBe('kept')
 })
 
+it('keeps a finished file named .partial through a restart sweep and a cancel', async () => {
+  const ctx = await context()
+  const data = Buffer.from('abc').toString('base64')
+  const sent = await actions.upload({ name: '.partial', size: 3, offset: 0, data }, ctx)
+  await sweep(ctx.host.home, Date.now(), Date.now() + 1000)
+  await actions.cancel({ id: sent.id }, ctx)
+  expect(await readFile(sent.path!, 'utf8')).toBe('abc')
+})
+
 it('references files in the prompt as lines the transcript reads back as chips', () => {
   const file = {
     name: 'report.pdf',

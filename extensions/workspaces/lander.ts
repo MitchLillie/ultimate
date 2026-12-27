@@ -222,7 +222,7 @@ export async function runLanderCheck(
   try {
     let exit: Awaited<ReturnType<typeof runGroup>>
     try {
-      exit = await runGroup('/bin/bash', ['-c', `unset NODE_ENV\n${command}`], {
+      exit = await runGroup('bash', ['-c', `unset NODE_ENV\n${command}`], {
         cwd: path,
         env: { ...process.env, TMPDIR: tmp, ...(base && { ULTIMATE_LANDER_BASE: base }) },
         pidFile: join(pids, `${process.pid}-${randomUUID()}.pid`),
@@ -601,7 +601,7 @@ export function createLander(
     hint: string,
   ) => {
     try {
-      await rewriteTree(path, 'merge', '--no-edit', '-m', message, commit)
+      await rewriteTree(path, 'merge', '--ff', '--no-edit', '-m', message, commit)
       return false
     } catch (error) {
       const conflicts = await git(path, 'diff', '--name-only', '--diff-filter=U')

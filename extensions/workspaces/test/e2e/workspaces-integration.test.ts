@@ -182,6 +182,7 @@ async function fixture(
       summaryModel: async () => undefined,
     }),
   )
+  services.set('coding-tools', { stopBackground: async () => undefined })
   const service = workspaces(host)
   if (messagesEnabled) prepared.registry.install(messagesExtension(host))
   prepared.registry.install(workspaceExtension(host))
@@ -1598,6 +1599,16 @@ it.concurrent('fails once on a failing check in a group without rerunning and em
   expect(runs(submissions[1])).toEqual(['echo PASSING_SUMMARY passed', 'echo run failed'])
   expect(runs(submissions[0])).toEqual(['echo PASSING_SUMMARY passed', 'echo run passed'])
   for (const event of checks) expect(event.data.ms).toEqual(expect.any(Number))
+})
+it.concurrent('lands a submission as its own commit when git is configured with merge.ff=false', async () => {
+  const f = await lander({})
+  await git(f.projectRoot, 'config', 'merge.ff', 'false')
+  const id = await f.create()
+  await f.service.ready(id, context)
+  const tip = await commit((await f.service.get(id, context))!.path)
+  await f.service.submit(id, 'None', context)
+  expect((await submitted(f, id))[0]).toContain('landed as')
+  expect(await git(f.projectRoot, 'rev-parse', 'main')).toBe(tip)
 })
 it.concurrent('fast-forwards the worktree that has the target checked out, past unrelated dirty files but not over overlapping ones', async () => {
   const f = await lander({})
@@ -3090,4 +3101,57 @@ it.concurrent('checks stale references in the project subdirectory rather than t
   const [report] = await submitted(f, id)
   expect(report).toContain('Stale reference: AGENTS.md:1: `docs/gone.md` does not exist')
   expect(report).not.toContain('missing-at-root.md')
+})
+
+it.concurrent('conclude returns promptly while release runs in the background and skips resumed conversations', async () => {
+  const f = await fixture()
+  f.host.implement(
+    ConversationsApi,
+    conversations({
+      concluded: (caller) => f.opened.harness.commit((tx) => concludedIn(tx), caller),
+    }),
+  )
+  const [slow, resumed, after] = [await f.create(), await f.create(), await f.create()]
+  for (const id of [slow, resumed, after]) await f.service.ready(id, context)
+  const slowWorkspace = (await f.service.get(slow, context))!
+  const resumedWorkspace = (await f.service.get(resumed, context))!
+  const afterWorkspace = (await f.service.get(after, context))!
+  const started = join(f.directory, 'remove-started')
+  const gate = join(f.directory, 'remove-go')
+  f.host.projectSettings = async () => ({
+    isolates: {
+      worktree: {
+        remove: `echo 1 > '${started}'; while [ ! -f '${gate}' ]; do sleep 0.05; done; git worktree remove {path}`,
+      },
+    },
+  })
+  const actionContext = { host: f.host } as ActionContext
+
+  const result = await conversationActions.conclude({ ids: [slow] }, actionContext)
+  expect(result).toEqual({ concluded: [slow], skipped: [], stopped: [], previews: [] })
+  await until(() =>
+    access(started).then(
+      () => true,
+      () => false,
+    ),
+  )
+  await access(slowWorkspace.path)
+
+  await conversationActions.conclude({ ids: [resumed] }, actionContext)
+  await conversationActions.resume({ ids: [resumed] }, actionContext)
+  await conversationActions.conclude({ ids: [after] }, actionContext)
+  await writeFile(gate, 'go')
+
+  await until(() =>
+    access(afterWorkspace.path).then(
+      () => false,
+      () => true,
+    ),
+  )
+  await expect(access(slowWorkspace.path)).rejects.toThrow('ENOENT')
+  await until(async () => !(await git(f.projectRoot, 'branch', '--list', slowWorkspace.branch)))
+  expect((await f.service.get(slow, context))!.state).toBe('removed')
+  expect((await f.service.get(after, context))!.state).toBe('removed')
+  await access(resumedWorkspace.path)
+  expect((await f.service.get(resumed, context))!.state).toBe('ready')
 })
