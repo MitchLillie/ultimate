@@ -15,17 +15,26 @@ import type { Question } from './refs.ts'
 const optionSchema = obj({
   label: str({
     minLength: 1,
-    description: 'A few words; the reasoning goes in detail.',
+    description: 'The outcome, in a few words; the trade-off goes in detail.',
   }),
   key: opt(str({ pattern: '^[a-z]$', description: 'Its letter, "a".' })),
-  detail: opt(str()),
+  detail: opt(
+    str({
+      description:
+        'One short sentence: the trade-off that decides. Leave out what does not change the choice.',
+    }),
+  ),
   recommended: opt(bool({ description: 'Your pick.' })),
   preview: opt(str({ description: 'Markdown shown beside the option.' })),
 })
 
 export const questionsParameter = arr(
   obj({
-    text: str({ minLength: 1 }),
+    text: str({
+      minLength: 1,
+      description:
+        'Names what is being decided and defines it in one line, readable without an earlier card.',
+    }),
     kind: strEnum(['choice', 'multi', 'confirm', 'text', 'scale']),
     ref: opt(str({ pattern: '^\\d+$', description: 'Its number, "2".' })),
     options: opt(arr(optionSchema)),
